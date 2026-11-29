@@ -875,6 +875,58 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
 - Cần xử lý bộ đệm (buffer) theo từng dòng (tách theo '\\n\\n' với định dạng SSE 'data: {...}') vì một chunk TCP/HTTP có thể chứa nửa dòng JSON hoặc nhiều event gộp lại.
 - Kết hợp AbortController để đóng stream ngay khi user bấm dừng hoặc component unmount nhằm tránh rò rỉ tài nguyên và tốn token.`,
       },
+      {
+        question: 'What is the difference between var, let, and const?',
+        answer: `These three keywords are used to declare variables in JavaScript.
+
+- var has function scope and can be redeclared.
+- let has block scope and can be reassigned.
+- const also has block scope, but it cannot be reassigned.
+
+In modern JavaScript, I usually prefer const by default and use let when I need to change a variable's value. I try to avoid var because its function scope can cause unexpected behavior.`,
+      },
+      {
+        question: 'What is the difference between async/await and Promise?',
+        answer: `Async/await is syntax built on top of Promises.
+
+It makes asynchronous code easier to read and maintain because it looks more like synchronous code.
+
+I usually use async/await with try/catch to handle errors.
+
+For example, when calling an API, I can use await to wait for the response and catch errors if the request fails.`,
+      },
+      {
+        question: 'What is the difference between debounce and throttle?',
+        answer: `Debounce delays a function execution until the user stops triggering an event for a specific amount of time.
+
+Throttle limits how frequently a function can execute.
+
+For example, I use debounce for search inputs because I do not want to send an API request after every keystroke.
+
+I use throttle for scroll or resize events because these events can be triggered very frequently.`,
+      },
+      {
+        question: 'What is the difference between map, filter, reduce, and forEach?',
+        answer: `map creates a new array by transforming each element.
+
+filter creates a new array containing elements that match a condition.
+
+reduce combines array elements into a single result.
+
+forEach executes a function for each element but does not return a new array.
+
+I use them depending on whether I need to transform, filter, aggregate, or simply iterate over data.`,
+      },
+      {
+        question: 'What is the difference between shallow copy and deep copy?',
+        answer: `A shallow copy only copies the first level of an object. Nested objects may still share the same reference.
+
+A deep copy creates independent copies of nested objects as well.
+
+For example, the spread operator creates a shallow copy.
+
+For supported data types, I can use structuredClone to create a deep copy.`,
+      },
     ],
   },
   {
@@ -939,6 +991,43 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
 - Luôn dọn dẹp event listener, timer hoặc AbortController trong onScopeDispose() hoặc onUnmounted().
 - Nếu có gọi async sau câu lệnh await trong lifecycle/composable, lưu ý ngữ cảnh instance của Vue có thể không còn tự động gắn được lifecycle hook sau await.`,
       },
+      {
+        question: 'What are the lifecycle hooks in Vue 3?',
+        answer: `Vue 3 provides several lifecycle hooks, including:
+
+- onBeforeMount
+- onMounted
+- onBeforeUpdate
+- onUpdated
+- onBeforeUnmount
+- onUnmounted
+
+I commonly use onMounted for operations that require the browser or DOM.
+
+I use onUnmounted to clean up event listeners, timers, and subscriptions to prevent memory leaks.`,
+      },
+      {
+        question: 'What is Pinia? Why do you use it?',
+        answer: `Pinia is a state management library for Vue applications.
+
+It allows us to manage shared application state outside individual components.
+
+I use Pinia when multiple components need access to the same data.
+
+It also helps organize state, getters, and actions in a centralized way.
+
+In my previous project, I used Pinia together with client-side caching to reduce unnecessary API requests.`,
+      },
+      {
+        question: 'What is the difference between v-if and v-show?',
+        answer: `v-if conditionally creates or removes an element from the DOM.
+
+v-show keeps the element in the DOM and only changes its CSS display property.
+
+I use v-if for elements that are not displayed frequently.
+
+I use v-show when an element needs to be shown and hidden frequently.`,
+      },
     ],
   },
   {
@@ -1000,6 +1089,125 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
       {
         question: 'What is the Virtual DOM?',
         answer: `The Virtual DOM is a lightweight representation of the real DOM. Frameworks use it to calculate and apply necessary UI updates.`,
+      },
+      {
+        question: 'What is useState in React?',
+        answer: `useState is a React Hook used to manage local component state.
+
+When the state changes, React schedules a re-render of the component.
+
+I often use the functional update form when the new state depends on the previous state.
+
+For example, setCount(prev => prev + 1).`,
+      },
+      {
+        question: 'Why does React need keys when rendering lists?',
+        answer: `Keys help React identify elements between renders.
+
+They allow React to track which items have changed, been added, or been removed.
+
+I prefer using a stable unique ID from the data instead of an array index, especially when the list can be reordered or updated.`,
+      },
+      {
+        question: 'What is the difference between controlled and uncontrolled components?',
+        answer: `A controlled component gets its value from React state.
+
+An uncontrolled component manages its value internally in the DOM, and we can access it using a ref.
+
+I prefer controlled components for forms that need validation, dynamic updates, or synchronization with application state.`,
+      },
+      {
+        question: 'When do you use Context, Zustand, and TanStack Query?',
+        answer: `Context is useful for sharing relatively stable values, such as theme or locale.
+
+Zustand is useful for managing client-side application state.
+
+TanStack Query is designed for server state management, including API fetching, caching, retries, and background refetching.
+
+I choose the solution based on the type of data and the requirements of the application.`,
+      },
+    ],
+  },
+  {
+    name: 'Frontend Architecture & Security',
+    category: 'Frontend',
+    notes:
+      'Nhóm câu hỏi tiếng Anh về kiến trúc Frontend, xử lý auth/token refresh, xử lý lỗi API, tối ưu hiệu năng, responsive design và bảo mật web (XSS/CSRF).',
+    questions: [
+      {
+        question: 'How do you structure a frontend project?',
+        answer: `I prefer organizing the project by features or business domains.
+
+For example, authentication, wallet, and payment can be separate feature modules.
+
+I usually separate reusable components, API services, state management, composables, types, and utility functions.
+
+This structure helps improve maintainability, code reuse, and team collaboration.
+
+However, I also consider the project's size and complexity before deciding on the architecture.`,
+      },
+      {
+        question: 'How do you handle authentication and token refresh?',
+        answer: `I usually create a centralized API client to handle authentication headers and common API errors.
+
+When an access token expires, the frontend can call a refresh endpoint to obtain a new token and retry the original request.
+
+If multiple requests fail at the same time, I prefer using a shared refresh promise to avoid sending multiple refresh requests simultaneously.
+
+For security, I prefer using secure HttpOnly cookies for session or refresh token management when supported by the backend architecture.
+
+I also avoid treating localStorage as a completely secure place for sensitive tokens.`,
+      },
+      {
+        question: 'How do you handle API errors on the frontend?',
+        answer: `I usually categorize API errors based on their type.
+
+For validation errors, I display messages near the relevant form fields.
+
+For authentication errors, I handle token refresh or redirect the user to the login page when necessary.
+
+For authorization errors, I show an appropriate permission message.
+
+For network or server errors, I display a user-friendly notification and provide a retry option when the operation is safe to retry.
+
+I also avoid exposing internal server information to users.`,
+      },
+      {
+        question: 'How do you improve frontend performance?',
+        answer: `First, I try to identify the actual performance bottleneck using tools such as Chrome DevTools and Lighthouse.
+
+Some common optimization techniques include:
+
+- Code splitting and lazy loading.
+- Image and asset optimization.
+- Reducing unnecessary component re-renders.
+- Debouncing frequent user input.
+- Caching API responses.
+- Using pagination or virtualization for large lists.
+- Avoiding unnecessary network requests.
+- Optimizing real-time state updates.
+
+I prefer measuring performance before and after optimization instead of making assumptions.`,
+      },
+      {
+        question: 'How do you implement responsive web design?',
+        answer: `I usually follow a mobile-first approach.
+
+I start with a layout for smaller screens and then adjust it for tablets and desktops using CSS media queries, Flexbox, Grid, or Tailwind CSS.
+
+I also pay attention to touch interactions, button sizes, form usability, content overflow, and responsive tables.
+
+Finally, I test the application across different viewport sizes to make sure the user experience is consistent.`,
+      },
+      {
+        question: 'What are XSS and CSRF?',
+        answer: `XSS stands for Cross-Site Scripting. It happens when attackers inject malicious scripts into a web page.
+
+To prevent XSS, we should avoid rendering untrusted HTML, sanitize user-generated content when necessary, and use security policies such as Content Security Policy.
+
+CSRF stands for Cross-Site Request Forgery. It happens when attackers trick a user's browser into sending unauthorized requests using the user's existing authentication cookies.
+
+Common protection methods include CSRF tokens, SameSite cookies, and validating request origins.`,
       },
     ],
   },
@@ -1101,6 +1309,16 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
   2. Pessimistic Locking: Mở transaction và dùng SELECT ... FROM seats WHERE id = $1 FOR UPDATE để khóa dòng đó cho đến khi transaction kết thúc.
   3. Optimistic Locking: Thêm cột version; khi cập nhật kiểm tra WHERE id = $1 AND version = $currentVersion và tăng version + 1.`,
       },
+      {
+        question: 'What are primary keys, foreign keys, and indexes?',
+        answer: `A primary key uniquely identifies a record in a database table.
+
+A foreign key defines a relationship between tables by referencing a key in another table.
+
+An index is a data structure that helps the database find records more efficiently.
+
+However, indexes also add overhead to insert, update, and delete operations, so we should create them based on actual query requirements.`,
+      },
     ],
   },
   {
@@ -1123,6 +1341,42 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
   1. Nuxt 3 / Node.js đóng vai trò cổng chính (API Gateway / BFF): Xử lý giao diện, SSR, Authentication, phân quyền người dùng, CRUD nghiệp vụ cốt lõi và quản lý phiên làm việc.
   2. Python (FastAPI) đóng vai trò AI & Data Microservice nội bộ: Chuyên trách các tác vụ thế mạnh của hệ sinh thái Python như băm tài liệu (Document Parsing), Embedding, RAG pipeline, điều phối AI Agent hoặc chạy model ML.
   3. Hai service giao tiếp qua mạng nội bộ Docker/VPC bằng REST/SSE hoặc hàng đợi Redis (Queue), chia sẻ chung chuẩn schema dữ liệu (Zod ở TypeScript <-> Pydantic ở Python) và cùng truy cập PostgreSQL (pgvector).`,
+      },
+      {
+        question: 'What are the basic data types in Python?',
+        answer: `Python has several basic data types:
+
+- int for integers.
+- float for decimal numbers.
+- str for strings.
+- bool for boolean values.
+- list for mutable collections.
+- tuple for immutable collections.
+- dict for key-value pairs.
+- set for unique elements.
+- None for the absence of a value.
+
+I mainly use these types when working with data models, API requests, and business logic.`,
+      },
+      {
+        question: 'What is FastAPI?',
+        answer: `FastAPI is a modern Python framework for building APIs.
+
+It supports asynchronous programming, type hints, request validation through Pydantic, and automatic OpenAPI documentation.
+
+It is useful for building REST APIs and backend services.
+
+I have used and explored FastAPI in my projects, but my strongest area is still frontend development.`,
+      },
+      {
+        question: 'What is ORM? What is SQLAlchemy?',
+        answer: `ORM stands for Object-Relational Mapping.
+
+It allows developers to work with database records through objects and models instead of writing raw SQL for every operation.
+
+SQLAlchemy is a Python library that provides SQL expression tools and ORM capabilities.
+
+It helps organize database models, queries, and database interactions.`,
       },
     ],
   },
@@ -1195,6 +1449,18 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
         answer: `- Tách thành 2 tầng kiểm thử:
   1. Kiểm thử phần mềm truyền thống (Deterministic Tests - chạy trong CI/CD mỗi lần commit): Mock phản hồi của LLM API để kiểm tra chắc chắn hệ thống xử lý đúng khi LLM trả về JSON hợp lệ, khi LLM trả về JSON sai cấu trúc (422/fallback), khi stream bị ngắt giữa chừng và khi bị lỗi 429 Rate Limit.
   2. Kiểm thử chất lượng AI (AI Evals - chạy khi thay đổi Prompt, Model hoặc thuật toán RAG): Xây dựng bộ tập dữ liệu chuẩn (Golden Dataset gồm 30-50 câu hỏi thực tế và đáp án kỳ vọng), chấm điểm tự động độ bám sát ngữ cảnh (faithfulness) và kiểm tra hồi quy trước khi đưa prompt mới lên production.`,
+      },
+      {
+        question: 'How did you use Playwright in your project?',
+        answer: `I used Playwright to automate important end-to-end user journeys.
+
+For example, I created tests for authentication, funding, and trading workflows.
+
+A test could simulate a user logging in, navigating to the wallet page, submitting a funding request, and checking the expected result.
+
+I focused on critical business flows because they have a direct impact on the user experience.
+
+I also used assertions to verify the application behavior and make sure the tests were stable.`,
       },
     ],
   },
@@ -1295,6 +1561,114 @@ I believe the key is to balance an engaging user experience with reliable busine
 
 ---
 Lưu ý: Đây là câu trả lời theo hướng mô tả kinh nghiệm và cách tiếp cận kỹ thuật. Chỉ nên nói rằng mình đã trực tiếp triển khai một tính năng cụ thể nếu thực sự đã làm tính năng đó.`,
+      },
+      {
+        question: 'How would you design a payment flow?',
+        answer: `At a high level, a payment flow could work like this:
+
+1. The user selects a payment method and enters the required information.
+2. The frontend validates the input.
+3. The frontend sends a payment request to the backend.
+4. The backend validates the user, amount, and transaction requirements.
+5. The backend communicates with the payment provider.
+6. The frontend displays the transaction status.
+7. The backend confirms the final transaction result, and the frontend updates the wallet information.
+
+The frontend should not decide that a payment is successful just because the user clicked the payment button.
+
+The final transaction status must be confirmed by the backend.`,
+      },
+      {
+        question: 'What is KYC?',
+        answer: `KYC stands for Know Your Customer.
+
+It is a process used by financial institutions to verify customer identities.
+
+From the frontend perspective, I need to focus on input validation, document uploads, file restrictions, verification status, and a clear user experience.
+
+I also need to make sure that sensitive customer information is handled securely and is not unnecessarily exposed in logs or the UI.`,
+      },
+      {
+        question: 'What is Digital Lending and Loyalty?',
+        answer: `Digital Lending is the process of providing loans through digital platforms.
+
+It may include loan applications, identity verification, credit assessment, approval, disbursement, and repayment management.
+
+Loyalty systems help businesses manage customer rewards and engagement.
+
+Users can earn points, redeem rewards, and receive special offers based on business rules.
+
+From a frontend perspective, both systems require clear workflows, accurate data, and proper handling of different business statuses.`,
+      },
+    ],
+  },
+  {
+    name: 'WorkPulse – Personal Project & System Design',
+    category: 'Backend',
+    notes:
+      'Câu hỏi phỏng vấn xoay quanh dự án cá nhân WorkPulse (Next.js/React/TS + Python/FastAPI/SQLAlchemy/PostgreSQL + Kafka/Redis). Lưu ý luôn nêu rõ đây là personal project để trung thực về phạm vi triển khai.',
+    questions: [
+      {
+        question: 'Can you introduce your WorkPulse project?',
+        answer: `WorkPulse is my personal project. It is a workforce management platform designed to support different business roles, including employees, managers, HR, finance, and administrators.
+
+The platform includes modules such as attendance, scheduling, leave management, overtime, payroll simulation, recruitment, and analytics.
+
+For the frontend, I use Next.js, React, and TypeScript.
+
+For the backend, I use Python, FastAPI, SQLAlchemy, and PostgreSQL.
+
+I also explore event-driven architecture using Kafka, Redis, and the transactional outbox pattern.
+
+This project helps me understand how to design a larger application with multiple business domains and how frontend, backend, databases, and messaging systems work together.`,
+      },
+      {
+        question: 'What is the Transactional Outbox Pattern?',
+        answer: `The Transactional Outbox Pattern helps solve the problem of keeping database updates and event publishing consistent.
+
+For example, when a user creates a leave request, the system needs to save the request in the database and publish an event to Kafka.
+
+If the database transaction succeeds but Kafka publishing fails, the event may be lost.
+
+With the transactional outbox pattern, we save both the business data and the event record in the same database transaction.
+
+A background worker then reads unpublished events from the outbox table and publishes them to Kafka.
+
+This reduces the risk of losing events after a successful database transaction.`,
+      },
+      {
+        question: 'What is Debezium?',
+        answer: `Debezium is a Change Data Capture platform.
+
+It monitors database changes using transaction logs and publishes those changes as events.
+
+For example, when attendance data changes in PostgreSQL, Debezium can capture that change and send it to an analytics pipeline.
+
+This helps synchronize data between transactional systems and analytical systems.`,
+      },
+      {
+        question: 'What is multi-tenancy?',
+        answer: `Multi-tenancy is an architecture where one application serves multiple organizations or customers.
+
+Each organization is called a tenant.
+
+One common approach is to use a tenant_id column in database tables.
+
+When a user requests data, the backend identifies the tenant from the authenticated session and ensures that queries are restricted to that tenant.
+
+We should never rely only on a tenant_id sent directly from the frontend because users could modify it.
+
+We can also use role-based access control and database-level security to improve isolation.`,
+      },
+      {
+        question: 'What does p95 latency below 300 milliseconds mean?',
+        answer: `p95 latency is the 95th percentile of request response times.
+
+If p95 latency is below 300 milliseconds, it means that approximately 95 percent of requests complete within 300 milliseconds or less during the measurement period.
+
+It is useful because average latency alone may hide slow requests.
+
+When reporting performance, we should also mention the testing environment, workload, request volume, and measurement method.`,
       },
     ],
   },
@@ -1555,6 +1929,147 @@ When I face a problem, I try to investigate it first and then discuss possible s
 
 I also respect different technical opinions and focus on finding the best solution for the product.`,
       },
+      {
+        question: 'How do you handle conflicts with teammates?',
+        answer: `I believe disagreements are normal in software development because different developers may have different technical opinions.
+
+When a conflict happens, I try to understand the other person's point of view first.
+
+Then, I discuss the problem based on technical requirements, maintainability, performance, and business needs rather than personal opinions.
+
+If we cannot reach an agreement, I am happy to discuss the options with the team leader and choose the most suitable solution.`,
+      },
+      {
+        question: 'Why did your project use both Vue and React?',
+        answer: `In our project, the Client Portal and Trading Terminal had different responsibilities.
+
+The Client Portal was built with Nuxt 3 and Vue 3. It mainly handled account management, authentication, forms, and administrative features.
+
+The Trading Terminal was built with React because it required a highly interactive interface with charts, watchlists, and real-time trading data.
+
+Using two frameworks increased the integration complexity, but each application could be developed independently based on its requirements.
+
+We used postMessage to handle communication and synchronization between them.`,
+      },
+      {
+        question: 'How did you optimize API requests in your previous project?',
+        answer: `In my previous project, some components used the same data across different screens.
+
+If every component called the API independently, it could create many unnecessary requests.
+
+I used Pinia to manage shared application state and implemented client-side caching.
+
+After fetching data, we stored it in the store so other components could reuse it instead of requesting the same information again.
+
+We also needed to refresh or invalidate cached data when the underlying information changed.
+
+According to the project results, this approach reduced redundant API requests by approximately 50%.`,
+      },
+      {
+        question: 'What would you do if you had a tight deadline but still had several bugs?',
+        answer: `I would first evaluate the impact and severity of each bug.
+
+I would prioritize critical issues related to business functionality, data integrity, and security.
+
+Then, I would communicate with the QA team, project manager, and team leader to agree on the most important issues to fix first.
+
+I believe meeting a deadline is important, but we should not release a product with critical issues that could affect users or business operations.`,
+      },
+    ],
+  },
+  {
+    name: 'HR & Situational Interview',
+    category: 'HR',
+    notes: `Bộ câu hỏi HR, định hướng nghề nghiệp, tình huống và câu hỏi ngược lại nhà tuyển dụng (tiếng Anh giao tiếp B1–B2, mục tiêu 30–60 giây/câu).
+Từ vựng kỹ thuật tiếng Anh cần nhớ:
+- State management (Quản lý trạng thái), Data fetching (Lấy dữ liệu), Data synchronization (Đồng bộ dữ liệu)
+- Component re-rendering (Render lại component), Memory leak (Rò rỉ bộ nhớ), Event listener (Trình lắng nghe sự kiện)
+- Asynchronous operation (Thao tác bất đồng bộ), Race condition (Điều kiện tranh chấp), Error handling (Xử lý lỗi)
+- Request timeout (Request quá thời gian), Retry mechanism (Cơ chế thử lại), Authentication (Xác thực), Authorization (Phân quyền), Token expiration (Token hết hạn)
+- API integration (Tích hợp API), Database transaction (Giao dịch DB), Data consistency (Tính nhất quán dữ liệu), Idempotency (Tính lặp an toàn)
+- Real-time communication (Giao tiếp thời gian thực), Responsive design (Thiết kế tương thích), Performance optimization (Tối ưu hiệu năng), Reusable components (Component tái sử dụng)
+- Business logic (Logic nghiệp vụ), Root cause (Nguyên nhân gốc rễ), Technical debt (Nợ kỹ thuật), Production environment (Môi trường production), Deployment (Triển khai), Maintainability (Khả năng bảo trì), Scalability (Khả năng mở rộng)`,
+    questions: [
+      {
+        question: 'Why are you looking for a new job?',
+        answer: `I am looking for a new opportunity to improve my technical skills and gain more experience in product development.
+
+In my previous projects, I had opportunities to work with Vue, Nuxt, React, and complex business applications.
+
+For my next step, I want to strengthen my frontend expertise and gradually improve my backend knowledge.
+
+I believe Jits Innovation Labs can provide a good environment for me to achieve these goals.`,
+      },
+      {
+        question: 'Where do you see yourself in the next three years?',
+        answer: `In the next three years, I want to become a strong Software Engineer with solid frontend expertise and a better understanding of backend development and system architecture.
+
+I also want to improve my problem-solving skills and become more confident in designing technical solutions.
+
+My goal is to be able to take ownership of a feature or a product module, from understanding business requirements to development, testing, and maintenance.`,
+      },
+      {
+        question: 'What is your expected salary?',
+        answer: `Based on my nearly four years of experience and technical skills, I expect a salary that matches my experience and the responsibilities of this position.
+
+However, I am also interested in understanding more about the job scope, technical requirements, and overall benefits before discussing a specific number.
+
+I am open to negotiation based on the company's salary range and expectations.`,
+      },
+      {
+        question: 'How is your English?',
+        answer: `My English level is currently intermediate, around B1.
+
+I can read technical documentation, understand programming resources, and communicate about basic work-related topics.
+
+I am still improving my speaking and listening skills, especially for technical discussions and professional communication.`,
+      },
+      {
+        question: 'Are you comfortable working overtime?',
+        answer: `I understand that there may be important project milestones or production issues that require additional working hours.
+
+I am willing to support the team when necessary.
+
+However, I also believe that good planning and communication are important to maintain a healthy and productive working environment.`,
+      },
+      {
+        question: 'Do you prefer working independently or in a team?',
+        answer: `I am comfortable with both.
+
+I can work independently when I have clear requirements and understand the technical direction.
+
+However, I also enjoy working in a team because software development requires communication between developers, QA engineers, designers, and product owners.
+
+I believe good teamwork helps us deliver better products.`,
+      },
+      {
+        question: 'What do you expect from your manager and team?',
+        answer: `I appreciate a team with clear communication, technical discussions, and a willingness to share knowledge.
+
+I also value constructive feedback because it helps me identify areas where I can improve.
+
+I do not expect everything to be perfect, but I believe an open and supportive working environment helps everyone grow.`,
+      },
+      {
+        question: 'Are you willing to learn Java or Node.js if the project requires it?',
+        answer: `Yes, absolutely.
+
+My strongest programming languages are JavaScript and TypeScript, and I have also been learning Python.
+
+I understand that different projects may require different technologies.
+
+I am comfortable learning new programming languages and frameworks. I usually start with the official documentation, build small examples, and then apply what I learn to practical tasks.`,
+      },
+      {
+        question: 'Do you have any questions for us?',
+        answer: `Yes, I have a few questions.
+
+First, I would like to know more about the technical stack used by the development team. Does the team mainly work with React, Vue, Node.js, or other technologies?
+
+Second, for this position, will I focus mainly on frontend development, or will I also have opportunities to work on backend tasks?
+
+Finally, how does the company onboard new developers and help them become familiar with its internal framework?`,
+      },
     ],
   },
 ];
@@ -1589,4 +2104,6 @@ export const seedInterviewChecklist = [
   { title: 'Luyện nói ít nhất 5 câu hỏi bằng tiếng Anh mà không nhìn tài liệu.', category: 'AI Interview' },
   { title: 'Kiểm tra microphone, camera và đường truyền mạng trước buổi AI Interview.', category: 'AI Interview' },
   { title: 'Chọn môi trường yên tĩnh, không bị gián đoạn trong suốt 15 phút phỏng vấn.', category: 'AI Interview' },
+  { title: 'Ôn giải thích kiến trúc WorkPulse (Transactional Outbox, Debezium, Multi-tenancy, p95 latency).', category: 'Backend' },
+  { title: 'Chuẩn bị 2–3 câu hỏi ngược lại cho nhà tuyển dụng (tech stack, phạm vi FE/BE, quy trình onboarding).', category: 'HR' },
 ];

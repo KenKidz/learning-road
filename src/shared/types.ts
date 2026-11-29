@@ -1,3 +1,7 @@
+import type { InterviewLang } from './interview-lang';
+
+export { INTERVIEW_LANGS, type InterviewLang } from './interview-lang';
+
 export const COURSE_CATEGORIES = ['A', 'B', 'C'] as const;
 export type CourseCategory = (typeof COURSE_CATEGORIES)[number];
 
@@ -156,6 +160,10 @@ export interface InterviewQuestion {
   topicId: number;
   question: string;
   answer: string;
+  questionVi: string;
+  questionEn: string;
+  answerVi: string;
+  answerEn: string;
   confidenceLevel: number | null;
   lastReviewedAt: string | null;
   createdAt: string;
@@ -555,11 +563,13 @@ export interface AiTestResponse {
 export interface AiInterviewReviewRequest {
   questionId: number;
   answer?: string;
+  answerLang?: InterviewLang;
   locale?: 'vi' | 'en';
 }
 
 export interface AiInterviewReviewResponse {
   questionId: number;
+  answerLang: InterviewLang;
   suggestedConfidence: number;
   summary: string;
   strengths: string[];
@@ -567,6 +577,52 @@ export interface AiInterviewReviewResponse {
   improvedAnswer: string;
   followUpQuestions: string[];
 }
+
+export interface AiInterviewTranslateRequest {
+  questionId: number;
+  targetLang: InterviewLang;
+  sourceLang?: InterviewLang;
+  questionText?: string;
+  answerText?: string;
+  save?: boolean;
+  overwrite?: boolean;
+}
+
+export interface AiInterviewTranslateResponse {
+  questionId: number;
+  sourceLang: InterviewLang;
+  targetLang: InterviewLang;
+  translatedQuestion: string;
+  translatedAnswer: string;
+  updatedFields: ('question' | 'answer')[];
+  saved: boolean;
+  question?: InterviewQuestion;
+}
+
+export interface AiInterviewTopicTranslateRequest {
+  topicId: number;
+  targetLang: InterviewLang;
+  overwrite?: boolean;
+  stream?: boolean;
+}
+
+export interface AiInterviewTopicTranslateResponse {
+  topicId: number;
+  targetLang: InterviewLang;
+  translated: number;
+  failed: number;
+  skipped: number;
+  remaining: number;
+  questions: InterviewQuestion[];
+  errors: { questionId: number; message: string }[];
+}
+
+export type AiInterviewTopicTranslateEvent =
+  | { type: 'start'; total: number; skipped: number; remaining: number }
+  | { type: 'progress'; index: number; total: number; question: InterviewQuestion }
+  | { type: 'item_error'; index: number; total: number; questionId: number; message: string }
+  | { type: 'done'; translated: number; failed: number; skipped: number; remaining: number }
+  | { type: 'error'; code: string; message: string };
 
 export interface AiStudyPlanRequest {
   courseId?: number | null;

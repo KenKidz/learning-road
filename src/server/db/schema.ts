@@ -231,8 +231,10 @@ export const interviewQuestions = pgTable(
     topicId: integer('topic_id')
       .notNull()
       .references(() => interviewTopics.id, { onDelete: 'cascade' }),
-    question: text('question').notNull(),
-    answer: text('answer').notNull().default(''),
+    questionVi: text('question_vi').notNull().default(''),
+    questionEn: text('question_en').notNull().default(''),
+    answerVi: text('answer_vi').notNull().default(''),
+    answerEn: text('answer_en').notNull().default(''),
     confidenceLevel: integer('confidence_level'),
     lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

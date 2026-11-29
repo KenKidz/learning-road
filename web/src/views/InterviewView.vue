@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import type {
   AiInterviewReviewResponse,
+  AiInterviewTranslateResponse,
   InterviewChecklistItem,
+  InterviewLang,
   InterviewQuestion,
   InterviewStatus,
   InterviewTopic,
 } from '@shared/types';
 import { INTERVIEW_STATUSES } from '@shared/types';
+import {
+  getAnswerByLang,
+  getQuestionByLang,
+  hasCompleteLangVersion,
+  needsTranslationTo,
+  oppositeInterviewLang,
+} from '@shared/interview-lang';
 import { isQuestionDue } from '@shared/spaced-repetition';
-import { api, ApiError } from '../lib/api';
+import { currentLocale } from '../i18n';
+import { api, ApiError, streamAiInterviewTopicTranslate } from '../lib/api';
 import { formatDate, formatDateTime } from '../lib/format';
 import { interviewStatusLabels } from '../lib/labels';
 import { useToast } from '../composables/useToast';
@@ -21,8 +31,31 @@ import PageHeader from '../components/PageHeader.vue';
 import StatCard from '../components/StatCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import BaseModal from '../components/BaseModal.vue';
+import ProgressBar from '../components/ProgressBar.vue';
 import InterviewPracticeMode from '../components/InterviewPracticeMode.vue';
 import Icon from '../components/Icon.vue';
+
+type CardLangMode = 'vi' | 'en' | 'both';
+
+interface QuestionSnapshot {
+  questionVi: string;
+  questionEn: string;
+  answerVi: string;
+  answerEn: string;
+  confidenceLevel: number | null;
+}
+
+const LANG_MODE_STORAGE_KEY = 'lr_interview_lang_mode';
+
+function readInitialLangMode(): CardLangMode {
+  try {
+    const saved = window.localStorage.getItem(LANG_MODE_STORAGE_KEY);
+    if (saved === 'vi' || saved === 'en' || saved === 'both') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return currentLocale() === 'en' ? 'en' : 'vi';
+}
 
 const route = useRoute();
 const toast = useToast();
@@ -44,6 +77,20 @@ const addingQuestionTopicId = ref<number | null>(null);
 const savingQuestionIds = reactive<Record<number, boolean>>({});
 const aiReviews = reactive<Record<number, AiInterviewReviewResponse>>({});
 const aiReviewingId = ref<number | null>(null);
+const aiTranslatingId = ref<number | null>(null);
+const aiTranslatingTarget = ref<InterviewLang | null>(null);
+const aiTranslatePreviews = reactive<Record<number, AiInterviewTranslateResponse>>({});
+const globalLangMode = ref<CardLangMode>(readInitialLangMode());
+const perCardLangMode = reactive<Record<number, CardLangMode>>({});
+const perCardReviewLang = reactive<Record<number, InterviewLang>>({});
+const topicBatch = ref<{
+  topicId: number;
+  targetLang: InterviewLang;
+  current: number;
+  total: number;
+} | null>(null);
+let topicBatchAbort: AbortController | null = null;
+
 const checklistForm = reactive({ title: '', category: 'General' });
 const topicForm = reactive({
   name: '',
@@ -58,9 +105,45 @@ const statusFilter = ref<'all' | InterviewStatus>('all');
 const expandedTopicIds = ref<Set<number>>(new Set());
 const expandedNoteTopicIds = ref<Set<number>>(new Set());
 const collapsedQuestionIds = ref<Set<number>>(new Set());
-const savedQuestionSnapshots = reactive<
-  Record<number, { answer: string; confidenceLevel: number | null }>
->({});
+const savedQuestionSnapshots = reactive<Record<number, QuestionSnapshot>>({});
+
+watch(globalLangMode, (mode) => {
+  try {
+    window.localStorage.setItem(LANG_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+});
+
+function setGlobalLangMode(mode: CardLangMode) {
+  globalLangMode.value = mode;
+  for (const key of Object.keys(perCardLangMode)) {
+    delete perCardLangMode[Number(key)];
+  }
+}
+
+function getCardMode(question: InterviewQuestion): CardLangMode {
+  return perCardLangMode[question.id] ?? globalLangMode.value;
+}
+
+function setCardMode(questionId: number, mode: CardLangMode) {
+  perCardLangMode[questionId] = mode;
+}
+
+function getDisplayLang(question: InterviewQuestion): InterviewLang {
+  const mode = getCardMode(question);
+  return mode === 'en' ? 'en' : 'vi';
+}
+
+function getActiveReviewLang(question: InterviewQuestion): InterviewLang {
+  const mode = getCardMode(question);
+  if (mode === 'vi' || mode === 'en') return mode;
+  return perCardReviewLang[question.id] ?? (question.answerEn.trim() ? 'en' : 'vi');
+}
+
+function setCardReviewLang(questionId: number, lang: InterviewLang) {
+  perCardReviewLang[questionId] = lang;
+}
 
 const categories = computed(() => {
   const counts = new Map<string, number>();
@@ -78,7 +161,10 @@ const filteredTopics = computed(() => {
     if (query) {
       const qMatch = topic.questions.some(
         (q) =>
-          q.question.toLowerCase().includes(query) || q.answer.toLowerCase().includes(query),
+          q.questionVi.toLowerCase().includes(query) ||
+          q.questionEn.toLowerCase().includes(query) ||
+          q.answerVi.toLowerCase().includes(query) ||
+          q.answerEn.toLowerCase().includes(query),
       );
       const haystack = `${topic.name} ${topic.category} ${topic.notes}`.toLowerCase();
       if (!haystack.includes(query) && !qMatch) return false;
@@ -122,13 +208,40 @@ const checklistProgress = computed(() =>
   checklist.value.length ? Math.round((checklistDone.value / checklist.value.length) * 100) : 0,
 );
 
+const topicBatchPercent = computed(() => {
+  if (!topicBatch.value || topicBatch.value.total === 0) return 0;
+  return Math.round((topicBatch.value.current / topicBatch.value.total) * 100);
+});
+
+function topicCoverage(topic: InterviewTopic) {
+  const total = topic.questions.length;
+  let viDone = 0;
+  let enDone = 0;
+  let missingVi = 0;
+  let missingEn = 0;
+  for (const q of topic.questions) {
+    if (hasCompleteLangVersion(q, 'vi')) viDone += 1;
+    if (hasCompleteLangVersion(q, 'en')) enDone += 1;
+    if (needsTranslationTo(q, 'vi')) missingVi += 1;
+    if (needsTranslationTo(q, 'en')) missingEn += 1;
+  }
+  return { total, viDone, enDone, missingVi, missingEn };
+}
+
+function makeSnapshot(q: InterviewQuestion): QuestionSnapshot {
+  return {
+    questionVi: q.questionVi,
+    questionEn: q.questionEn,
+    answerVi: q.answerVi,
+    answerEn: q.answerEn,
+    confidenceLevel: q.confidenceLevel ?? null,
+  };
+}
+
 function syncSnapshots(list: InterviewTopic[]) {
   for (const topic of list) {
     for (const q of topic.questions) {
-      savedQuestionSnapshots[q.id] = {
-        answer: q.answer,
-        confidenceLevel: q.confidenceLevel ?? null,
-      };
+      savedQuestionSnapshots[q.id] = makeSnapshot(q);
     }
   }
 }
@@ -137,7 +250,10 @@ function isQuestionDirty(question: InterviewQuestion): boolean {
   const snap = savedQuestionSnapshots[question.id];
   if (!snap) return false;
   return (
-    snap.answer !== question.answer ||
+    snap.questionVi !== question.questionVi ||
+    snap.questionEn !== question.questionEn ||
+    snap.answerVi !== question.answerVi ||
+    snap.answerEn !== question.answerEn ||
     (snap.confidenceLevel ?? null) !== (question.confidenceLevel ?? null)
   );
 }
@@ -245,6 +361,113 @@ function confidencePillClass(level: number): string {
   if (level >= 4) return 'level-high';
   if (level === 3) return 'level-mid';
   return 'level-low';
+}
+
+function headerTitleInfo(question: InterviewQuestion) {
+  const displayLang = getDisplayLang(question);
+  const primary = getQuestionByLang(question, displayLang);
+  const otherLang = oppositeInterviewLang(displayLang);
+  const otherText = otherLang === 'vi' ? question.questionVi.trim() : question.questionEn.trim();
+  const showAltSubtitle =
+    getCardMode(question) !== 'both' && !primary.isFallback && otherText.length > 0;
+  return {
+    text: primary.text,
+    isFallback: primary.isFallback,
+    actualLang: primary.actualLang.toUpperCase(),
+    altLang: otherLang.toUpperCase(),
+    altText: showAltSubtitle ? otherText : '',
+  };
+}
+
+function collapsedPreviewText(question: InterviewQuestion): string {
+  const displayLang = getDisplayLang(question);
+  const info = getAnswerByLang(question, displayLang);
+  if (!info.text.trim()) return t('interview.noAnswerYet');
+  return info.text;
+}
+
+function getSingleTranslateAction(question: InterviewQuestion): {
+  targetLang: InterviewLang;
+  label: string;
+  canTranslate: boolean;
+} {
+  const mode = getCardMode(question);
+  const activeLang: InterviewLang = mode === 'en' ? 'en' : 'vi';
+  const otherLang = oppositeInterviewLang(activeLang);
+
+  if (needsTranslationTo(question, activeLang)) {
+    return {
+      targetLang: activeLang,
+      label: activeLang === 'en' ? t('ai.translateFromVi') : t('ai.translateFromEn'),
+      canTranslate: true,
+    };
+  }
+
+  const activeHasSource =
+    activeLang === 'vi'
+      ? Boolean(question.questionVi.trim() || question.answerVi.trim())
+      : Boolean(question.questionEn.trim() || question.answerEn.trim());
+
+  if (needsTranslationTo(question, otherLang)) {
+    return {
+      targetLang: otherLang,
+      label: otherLang === 'en' ? t('ai.translateToEn') : t('ai.translateToVi'),
+      canTranslate: activeHasSource,
+    };
+  }
+
+  return {
+    targetLang: otherLang,
+    label: otherLang === 'en' ? t('ai.retranslateToEn') : t('ai.retranslateToVi'),
+    canTranslate: activeHasSource,
+  };
+}
+
+function canTranslateSide(question: InterviewQuestion, targetLang: InterviewLang): boolean {
+  const sourceLang = oppositeInterviewLang(targetLang);
+  return sourceLang === 'vi'
+    ? Boolean(question.questionVi.trim() || question.answerVi.trim())
+    : Boolean(question.questionEn.trim() || question.answerEn.trim());
+}
+
+function sideTranslateLabel(question: InterviewQuestion, targetLang: InterviewLang): string {
+  if (needsTranslationTo(question, targetLang)) {
+    return targetLang === 'en' ? t('ai.translateFromVi') : t('ai.translateFromEn');
+  }
+  return targetLang === 'en' ? t('ai.retranslateToEn') : t('ai.retranslateToVi');
+}
+
+function applySavedTargetLangToLocal(
+  question: InterviewQuestion,
+  updated: InterviewQuestion,
+  targetLang: InterviewLang,
+) {
+  if (targetLang === 'vi') {
+    question.questionVi = updated.questionVi;
+    question.answerVi = updated.answerVi;
+  } else {
+    question.questionEn = updated.questionEn;
+    question.answerEn = updated.answerEn;
+  }
+  question.question = updated.question;
+  question.answer = updated.answer;
+  question.updatedAt = updated.updatedAt;
+
+  const snap = savedQuestionSnapshots[question.id] ?? makeSnapshot(updated);
+  savedQuestionSnapshots[question.id] = {
+    ...snap,
+    ...(targetLang === 'vi'
+      ? { questionVi: updated.questionVi, answerVi: updated.answerVi }
+      : { questionEn: updated.questionEn, answerEn: updated.answerEn }),
+  };
+}
+
+async function resizeQuestionTextareas(questionId: number) {
+  await nextTick();
+  for (const suffix of ['vi', 'en']) {
+    const el = document.getElementById(`answer-${questionId}-${suffix}`) as HTMLTextAreaElement | null;
+    if (el) resizeTextarea(el);
+  }
 }
 
 async function load(initExpand = false) {
@@ -359,6 +582,9 @@ async function removeTopic(topic: InterviewTopic) {
     for (const q of topic.questions) {
       delete savedQuestionSnapshots[q.id];
       delete aiReviews[q.id];
+      delete aiTranslatePreviews[q.id];
+      delete perCardLangMode[q.id];
+      delete perCardReviewLang[q.id];
     }
     topics.value = topics.value.filter((item) => item.id !== topic.id);
     toast.success(t('interview.topicDeleted'));
@@ -399,6 +625,10 @@ function setConfidence(question: InterviewQuestion, level: number) {
 
 async function saveQuestion(question: InterviewQuestion) {
   if (savingQuestionIds[question.id]) return;
+  if (!question.questionVi.trim() && !question.questionEn.trim()) {
+    toast.error(t('interview.questionRequired'));
+    return;
+  }
   savingQuestionIds[question.id] = true;
   try {
     const confidence =
@@ -406,17 +636,22 @@ async function saveQuestion(question: InterviewQuestion) {
         ? null
         : Number(question.confidenceLevel);
     const updated = await api.updateQuestion(question.id, {
-      answer: question.answer,
+      questionVi: question.questionVi,
+      questionEn: question.questionEn,
+      answerVi: question.answerVi,
+      answerEn: question.answerEn,
       confidenceLevel: confidence,
     });
+    question.question = updated.question;
     question.answer = updated.answer;
+    question.questionVi = updated.questionVi;
+    question.questionEn = updated.questionEn;
+    question.answerVi = updated.answerVi;
+    question.answerEn = updated.answerEn;
     question.confidenceLevel = updated.confidenceLevel;
     question.lastReviewedAt = updated.lastReviewedAt;
     question.updatedAt = updated.updatedAt;
-    savedQuestionSnapshots[question.id] = {
-      answer: updated.answer,
-      confidenceLevel: updated.confidenceLevel ?? null,
-    };
+    savedQuestionSnapshots[question.id] = makeSnapshot(updated);
     toast.success(t('interview.answerSaved'));
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -445,15 +680,20 @@ async function addQuestion(topic: InterviewTopic) {
   try {
     const created = await api.createQuestion(topic.id, { question: text, answer: '' });
     topic.questions.push(created);
-    savedQuestionSnapshots[created.id] = {
-      answer: created.answer,
-      confidenceLevel: created.confidenceLevel ?? null,
-    };
+    savedQuestionSnapshots[created.id] = makeSnapshot(created);
     newQuestion[topic.id] = '';
     expandedTopicIds.value = new Set([...expandedTopicIds.value, topic.id]);
+
+    const detectedLang: InterviewLang = created.questionVi.trim() ? 'vi' : 'en';
+    if (getCardMode(created) !== 'both' && getCardMode(created) !== detectedLang) {
+      setCardMode(created.id, detectedLang);
+    }
+
     toast.success(t('interview.questionAdded'));
     await nextTick();
-    const textarea = document.getElementById(`answer-${created.id}`) as HTMLTextAreaElement | null;
+    const textarea = document.getElementById(
+      `answer-${created.id}-${detectedLang}`,
+    ) as HTMLTextAreaElement | null;
     if (textarea) {
       textarea.focus({ preventScroll: true });
       textarea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -478,6 +718,9 @@ async function removeQuestion(topic: InterviewTopic, question: InterviewQuestion
     topic.questions = topic.questions.filter((item) => item.id !== question.id);
     delete savedQuestionSnapshots[question.id];
     delete aiReviews[question.id];
+    delete aiTranslatePreviews[question.id];
+    delete perCardLangMode[question.id];
+    delete perCardReviewLang[question.id];
     toast.success(t('interview.questionDeleted'));
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -530,13 +773,182 @@ function confidenceLabel(level: number | null): string {
   return t('interview.confidenceValue', { level });
 }
 
+async function translateQuestion(question: InterviewQuestion, targetLang: InterviewLang) {
+  if (aiTranslatingId.value !== null || topicBatch.value !== null) return;
+  const sourceLang = oppositeInterviewLang(targetLang);
+  const questionText = sourceLang === 'vi' ? question.questionVi : question.questionEn;
+  const answerText = sourceLang === 'vi' ? question.answerVi : question.answerEn;
+  const isFillMissing = needsTranslationTo(question, targetLang);
+
+  aiTranslatingId.value = question.id;
+  aiTranslatingTarget.value = targetLang;
+  try {
+    const result = await api.aiInterviewTranslate({
+      questionId: question.id,
+      targetLang,
+      sourceLang,
+      questionText,
+      answerText,
+      save: isFillMissing,
+      overwrite: !isFillMissing,
+    });
+
+    if (isFillMissing && result.question) {
+      applySavedTargetLangToLocal(question, result.question, targetLang);
+      delete aiTranslatePreviews[question.id];
+      if (getCardMode(question) !== 'both') {
+        setCardMode(question.id, targetLang);
+      }
+      toast.success(t('ai.translateSavedToast', { lang: targetLang.toUpperCase() }));
+      await resizeQuestionTextareas(question.id);
+    } else {
+      aiTranslatePreviews[question.id] = result;
+    }
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
+  } finally {
+    aiTranslatingId.value = null;
+    aiTranslatingTarget.value = null;
+  }
+}
+
+async function applyTranslationPreview(question: InterviewQuestion) {
+  const preview = aiTranslatePreviews[question.id];
+  if (!preview) return;
+  try {
+    const targetLang = preview.targetLang;
+    const payload =
+      targetLang === 'vi'
+        ? {
+            questionVi: preview.translatedQuestion,
+            answerVi: preview.translatedAnswer,
+          }
+        : {
+            questionEn: preview.translatedQuestion,
+            answerEn: preview.translatedAnswer,
+          };
+    const updated = await api.updateQuestion(question.id, payload);
+    applySavedTargetLangToLocal(question, updated, targetLang);
+    delete aiTranslatePreviews[question.id];
+    if (getCardMode(question) !== 'both') {
+      setCardMode(question.id, targetLang);
+    }
+    toast.success(t('ai.translateAppliedToast', { lang: targetLang.toUpperCase() }));
+    await resizeQuestionTextareas(question.id);
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
+  }
+}
+
+function dismissTranslationPreview(questionId: number) {
+  delete aiTranslatePreviews[questionId];
+}
+
+async function translateTopicMissing(topic: InterviewTopic, targetLang: InterviewLang) {
+  if (topicBatch.value !== null || aiTranslatingId.value !== null) return;
+  const cov = topicCoverage(topic);
+  const expectedTotal = targetLang === 'en' ? cov.missingEn : cov.missingVi;
+  if (expectedTotal === 0) return;
+
+  const controller = new AbortController();
+  topicBatchAbort = controller;
+  topicBatch.value = {
+    topicId: topic.id,
+    targetLang,
+    current: 0,
+    total: expectedTotal,
+  };
+
+  try {
+    await streamAiInterviewTopicTranslate(
+      {
+        topicId: topic.id,
+        targetLang,
+        overwrite: false,
+      },
+      {
+        signal: controller.signal,
+        onEvent(event) {
+          if (!topicBatch.value) return;
+          if (event.type === 'start') {
+            topicBatch.value = {
+              ...topicBatch.value,
+              total: event.total,
+              current: 0,
+            };
+          } else if (event.type === 'progress') {
+            topicBatch.value = {
+              ...topicBatch.value,
+              current: event.index,
+              total: event.total,
+            };
+            const targetQuestion = topic.questions.find((q) => q.id === event.question.id);
+            if (targetQuestion) {
+              applySavedTargetLangToLocal(targetQuestion, event.question, targetLang);
+              delete aiTranslatePreviews[targetQuestion.id];
+            }
+          } else if (event.type === 'item_error') {
+            topicBatch.value = {
+              ...topicBatch.value,
+              current: event.index,
+              total: event.total,
+            };
+          } else if (event.type === 'done') {
+            const langLabel = targetLang.toUpperCase();
+            if (event.failed > 0) {
+              toast.info(
+                t('ai.translateTopicDonePartial', {
+                  translated: event.translated,
+                  failed: event.failed,
+                  lang: langLabel,
+                }),
+              );
+            } else {
+              toast.success(
+                t('ai.translateTopicDone', {
+                  translated: event.translated,
+                  lang: langLabel,
+                }),
+              );
+            }
+            if (event.remaining > 0) {
+              toast.info(t('ai.translateTopicRemaining', { remaining: event.remaining }));
+            }
+          }
+        },
+      },
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      toast.info(t('ai.translateTopicStopped'));
+    } else {
+      toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
+    }
+  } finally {
+    if (topicBatchAbort === controller) {
+      topicBatchAbort = null;
+    }
+    topicBatch.value = null;
+  }
+}
+
+function stopTopicTranslate() {
+  if (topicBatchAbort) {
+    topicBatchAbort.abort();
+    topicBatchAbort = null;
+  }
+}
+
 async function reviewWithAi(question: InterviewQuestion) {
   if (aiReviewingId.value !== null) return;
+  const answerLang = getActiveReviewLang(question);
+  const answer = answerLang === 'en' ? question.answerEn : question.answerVi;
   aiReviewingId.value = question.id;
   try {
     const result = await api.aiInterviewReview({
       questionId: question.id,
-      answer: question.answer,
+      answer,
+      answerLang,
     });
     aiReviews[question.id] = result;
   } catch (err) {
@@ -550,37 +962,40 @@ async function applyAiReview(question: InterviewQuestion) {
   const review = aiReviews[question.id];
   if (!review) return;
   try {
-    const updated = await api.updateQuestion(question.id, {
-      answer: review.improvedAnswer,
-      confidenceLevel: review.suggestedConfidence,
-    });
-    question.answer = updated.answer;
+    const targetLang = review.answerLang;
+    const payload =
+      targetLang === 'en'
+        ? { answerEn: review.improvedAnswer, confidenceLevel: review.suggestedConfidence }
+        : { answerVi: review.improvedAnswer, confidenceLevel: review.suggestedConfidence };
+    const updated = await api.updateQuestion(question.id, payload);
+    applySavedTargetLangToLocal(question, updated, targetLang);
     question.confidenceLevel = updated.confidenceLevel;
     question.lastReviewedAt = updated.lastReviewedAt;
-    question.updatedAt = updated.updatedAt;
-    savedQuestionSnapshots[question.id] = {
-      answer: updated.answer,
-      confidenceLevel: updated.confidenceLevel ?? null,
-    };
+    if (savedQuestionSnapshots[question.id]) {
+      savedQuestionSnapshots[question.id]!.confidenceLevel = updated.confidenceLevel ?? null;
+    }
     toast.success(t('ai.interviewAppliedToast'));
-    await nextTick();
-    const textarea = document.getElementById(`answer-${question.id}`) as HTMLTextAreaElement | null;
-    if (textarea) resizeTextarea(textarea);
+    await resizeQuestionTextareas(question.id);
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
   }
 }
 
-async function addFollowUpQuestion(topic: InterviewTopic, followUp: string) {
+async function addFollowUpQuestion(
+  topic: InterviewTopic,
+  followUp: string,
+  lang: InterviewLang,
+) {
   const trimmed = followUp.trim();
   if (!trimmed) return;
   try {
-    const created = await api.createQuestion(topic.id, { question: trimmed, answer: '' });
+    const created = await api.createQuestion(topic.id, {
+      question: trimmed,
+      answer: '',
+      lang,
+    });
     topic.questions.push(created);
-    savedQuestionSnapshots[created.id] = {
-      answer: created.answer,
-      confidenceLevel: created.confidenceLevel ?? null,
-    };
+    savedQuestionSnapshots[created.id] = makeSnapshot(created);
     toast.success(t('interview.questionAdded'));
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -616,6 +1031,13 @@ watch(
 onMounted(async () => {
   await load(true);
   await applyRouteQuery();
+});
+
+onBeforeUnmount(() => {
+  if (topicBatchAbort) {
+    topicBatchAbort.abort();
+    topicBatchAbort = null;
+  }
 });
 </script>
 
@@ -689,6 +1111,35 @@ onMounted(async () => {
       </div>
 
       <div v-if="tab === 'topics' && topics.length > 0" class="row wrap" style="gap: 8px">
+        <div class="lang-segmented" role="group" :aria-label="$t('interview.langViewAria')">
+          <button
+            type="button"
+            class="lang-seg-btn"
+            :class="{ active: globalLangMode === 'vi' }"
+            :aria-pressed="globalLangMode === 'vi'"
+            @click="setGlobalLangMode('vi')"
+          >
+            {{ $t('interview.langVi') }}
+          </button>
+          <button
+            type="button"
+            class="lang-seg-btn"
+            :class="{ active: globalLangMode === 'en' }"
+            :aria-pressed="globalLangMode === 'en'"
+            @click="setGlobalLangMode('en')"
+          >
+            {{ $t('interview.langEn') }}
+          </button>
+          <button
+            type="button"
+            class="lang-seg-btn"
+            :class="{ active: globalLangMode === 'both' }"
+            :aria-pressed="globalLangMode === 'both'"
+            @click="setGlobalLangMode('both')"
+          >
+            <Icon name="columns" :size="13" /> {{ $t('interview.langBoth') }}
+          </button>
+        </div>
         <button type="button" class="btn btn-sm" @click="expandAllTopics">{{ $t('common.expandAll') }}</button>
         <button type="button" class="btn btn-sm" @click="collapseAllTopics">{{ $t('common.collapseAll') }}</button>
       </div>
@@ -881,6 +1332,62 @@ onMounted(async () => {
             </p>
           </div>
 
+          <div v-if="topic.questions.length > 0" class="topic-bilingual-bar">
+            <div class="row wrap" style="gap: 6px">
+              <span class="badge badge-neutral tabular">
+                <Icon name="languages" :size="12" />
+                {{ $t('interview.coverageVi', { done: topicCoverage(topic).viDone, total: topicCoverage(topic).total }) }}
+              </span>
+              <span class="badge badge-neutral tabular">
+                {{ $t('interview.coverageEn', { done: topicCoverage(topic).enDone, total: topicCoverage(topic).total }) }}
+              </span>
+            </div>
+
+            <div class="row wrap" style="gap: 6px">
+              <button
+                v-if="topicCoverage(topic).missingEn > 0"
+                type="button"
+                class="btn btn-sm"
+                :disabled="topicBatch !== null || aiTranslatingId !== null"
+                @click="translateTopicMissing(topic, 'en')"
+              >
+                <Icon name="languages" :size="13" />
+                {{ $t('ai.translateTopicMissingEn', { count: topicCoverage(topic).missingEn }) }}
+              </button>
+              <button
+                v-if="topicCoverage(topic).missingVi > 0"
+                type="button"
+                class="btn btn-sm"
+                :disabled="topicBatch !== null || aiTranslatingId !== null"
+                @click="translateTopicMissing(topic, 'vi')"
+              >
+                <Icon name="languages" :size="13" />
+                {{ $t('ai.translateTopicMissingVi', { count: topicCoverage(topic).missingVi }) }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="topicBatch && topicBatch.topicId === topic.id" class="topic-translate-progress">
+            <div class="row-between wrap" style="gap: 8px">
+              <div class="row" style="gap: 8px">
+                <span class="spinner" />
+                <strong class="tabular">
+                  {{
+                    $t('ai.translateTopicProgress', {
+                      lang: topicBatch.targetLang.toUpperCase(),
+                      current: topicBatch.current,
+                      total: topicBatch.total,
+                    })
+                  }}
+                </strong>
+              </div>
+              <button type="button" class="btn btn-sm" @click="stopTopicTranslate">
+                <Icon name="stop" :size="12" /> {{ $t('ai.translateTopicStop') }}
+              </button>
+            </div>
+            <ProgressBar :value="topicBatchPercent" size="sm" tone="accent" />
+          </div>
+
           <div v-if="topic.questions.length === 0">
             <EmptyState :title="$t('interview.noQuestionsTitle')" :text="$t('interview.noQuestionsText')" icon="interview" />
           </div>
@@ -900,7 +1407,21 @@ onMounted(async () => {
                   @click="toggleQuestionCollapse(question.id)"
                 >
                   <span class="question-index tabular">{{ String(qIndex + 1).padStart(2, '0') }}</span>
-                  <span class="question-title-text">{{ question.question }}</span>
+                  <span class="question-title-stack">
+                    <span class="question-title-text">
+                      {{ headerTitleInfo(question).text }}
+                      <span
+                        v-if="headerTitleInfo(question).isFallback"
+                        class="badge badge-neutral"
+                        style="margin-left: 6px; vertical-align: middle"
+                      >
+                        {{ $t('interview.fallbackBadge', { lang: headerTitleInfo(question).actualLang }) }}
+                      </span>
+                    </span>
+                    <span v-if="headerTitleInfo(question).altText" class="question-subtitle-alt">
+                      {{ headerTitleInfo(question).altLang }}: {{ headerTitleInfo(question).altText }}
+                    </span>
+                  </span>
                 </button>
 
                 <div class="question-head-actions">
@@ -941,21 +1462,271 @@ onMounted(async () => {
               </div>
 
               <p v-if="isQuestionCollapsed(question.id)" class="question-preview">
-                {{ question.answer.trim() || $t('interview.noAnswerYet') }}
+                {{ collapsedPreviewText(question) }}
               </p>
 
               <div v-else class="question-body">
-                <textarea
-                  :id="`answer-${question.id}`"
-                  v-model="question.answer"
-                  v-autosize
-                  class="question-textarea"
-                  :aria-label="`${$t('interview.answerLabel')}: ${question.question}`"
-                  :placeholder="$t('interview.answerPlaceholder')"
-                  @input="onTextareaInput"
-                  @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                  @keydown.meta.enter.prevent="saveQuestion(question)"
-                />
+                <div class="question-lang-toolbar">
+                  <div class="lang-segmented" role="group" :aria-label="$t('interview.langViewAria')">
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: getCardMode(question) === 'vi' }"
+                      :aria-pressed="getCardMode(question) === 'vi'"
+                      @click="setCardMode(question.id, 'vi')"
+                    >
+                      <span class="lang-dot" :class="{ filled: Boolean(question.answerVi.trim()) }" />
+                      {{ $t('interview.langVi') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: getCardMode(question) === 'en' }"
+                      :aria-pressed="getCardMode(question) === 'en'"
+                      @click="setCardMode(question.id, 'en')"
+                    >
+                      <span class="lang-dot" :class="{ filled: Boolean(question.answerEn.trim()) }" />
+                      {{ $t('interview.langEn') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: getCardMode(question) === 'both' }"
+                      :aria-pressed="getCardMode(question) === 'both'"
+                      @click="setCardMode(question.id, 'both')"
+                    >
+                      <Icon name="columns" :size="12" /> {{ $t('interview.langBoth') }}
+                    </button>
+                  </div>
+
+                  <button
+                    v-if="getCardMode(question) !== 'both'"
+                    type="button"
+                    class="btn btn-sm"
+                    :disabled="
+                      !getSingleTranslateAction(question).canTranslate ||
+                      aiTranslatingId === question.id ||
+                      topicBatch !== null
+                    "
+                    @click="translateQuestion(question, getSingleTranslateAction(question).targetLang)"
+                  >
+                    <span v-if="aiTranslatingId === question.id" class="spinner" />
+                    <Icon v-else name="languages" :size="14" />
+                    {{
+                      aiTranslatingId === question.id
+                        ? $t('ai.translating')
+                        : getSingleTranslateAction(question).label
+                    }}
+                  </button>
+                </div>
+
+                <!-- Single-language Vietnamese editor -->
+                <template v-if="getCardMode(question) === 'vi'">
+                  <input
+                    v-model="question.questionVi"
+                    class="question-prompt-input"
+                    :aria-label="$t('interview.questionViLabel')"
+                    :placeholder="$t('interview.questionViPlaceholder')"
+                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                    @keydown.meta.enter.prevent="saveQuestion(question)"
+                  />
+                  <textarea
+                    :id="`answer-${question.id}-vi`"
+                    v-model="question.answerVi"
+                    v-autosize
+                    class="question-textarea"
+                    :aria-label="`${$t('interview.answerLabel')} (VI): ${question.questionVi || question.questionEn}`"
+                    :placeholder="$t('interview.answerViPlaceholder')"
+                    @input="onTextareaInput"
+                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                    @keydown.meta.enter.prevent="saveQuestion(question)"
+                  />
+                </template>
+
+                <!-- Single-language English editor -->
+                <template v-else-if="getCardMode(question) === 'en'">
+                  <input
+                    v-model="question.questionEn"
+                    class="question-prompt-input"
+                    :aria-label="$t('interview.questionEnLabel')"
+                    :placeholder="$t('interview.questionEnPlaceholder')"
+                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                    @keydown.meta.enter.prevent="saveQuestion(question)"
+                  />
+                  <textarea
+                    :id="`answer-${question.id}-en`"
+                    v-model="question.answerEn"
+                    v-autosize
+                    class="question-textarea"
+                    :aria-label="`${$t('interview.answerLabel')} (EN): ${question.questionEn || question.questionVi}`"
+                    :placeholder="$t('interview.answerEnPlaceholder')"
+                    @input="onTextareaInput"
+                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                    @keydown.meta.enter.prevent="saveQuestion(question)"
+                  />
+                </template>
+
+                <!-- Side-by-side bilingual editor -->
+                <div v-else class="question-bilingual-grid">
+                  <div class="question-lang-pane">
+                    <div class="question-lang-pane-head">
+                      <span class="field-label">
+                        <span class="lang-dot" :class="{ filled: Boolean(question.answerVi.trim()) }" style="display: inline-block; margin-right: 4px" />
+                        {{ $t('interview.langVi') }}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        :disabled="
+                          !canTranslateSide(question, 'vi') ||
+                          aiTranslatingId === question.id ||
+                          topicBatch !== null
+                        "
+                        @click="translateQuestion(question, 'vi')"
+                      >
+                        <span
+                          v-if="aiTranslatingId === question.id && aiTranslatingTarget === 'vi'"
+                          class="spinner"
+                        />
+                        <Icon v-else name="languages" :size="13" />
+                        {{
+                          aiTranslatingId === question.id && aiTranslatingTarget === 'vi'
+                            ? $t('ai.translating')
+                            : sideTranslateLabel(question, 'vi')
+                        }}
+                      </button>
+                    </div>
+                    <input
+                      v-model="question.questionVi"
+                      class="question-prompt-input"
+                      :aria-label="$t('interview.questionViLabel')"
+                      :placeholder="$t('interview.questionViPlaceholder')"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <textarea
+                      :id="`answer-${question.id}-vi`"
+                      v-model="question.answerVi"
+                      v-autosize
+                      class="question-textarea"
+                      :aria-label="`${$t('interview.answerLabel')} (VI)`"
+                      :placeholder="$t('interview.answerViPlaceholder')"
+                      @input="onTextareaInput"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <div v-if="answerStats(question.answerVi)" class="question-meta-inline tabular">
+                      {{ answerStats(question.answerVi) }}
+                    </div>
+                  </div>
+
+                  <div class="question-lang-pane">
+                    <div class="question-lang-pane-head">
+                      <span class="field-label">
+                        <span class="lang-dot" :class="{ filled: Boolean(question.answerEn.trim()) }" style="display: inline-block; margin-right: 4px" />
+                        {{ $t('interview.langEn') }}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        :disabled="
+                          !canTranslateSide(question, 'en') ||
+                          aiTranslatingId === question.id ||
+                          topicBatch !== null
+                        "
+                        @click="translateQuestion(question, 'en')"
+                      >
+                        <span
+                          v-if="aiTranslatingId === question.id && aiTranslatingTarget === 'en'"
+                          class="spinner"
+                        />
+                        <Icon v-else name="languages" :size="13" />
+                        {{
+                          aiTranslatingId === question.id && aiTranslatingTarget === 'en'
+                            ? $t('ai.translating')
+                            : sideTranslateLabel(question, 'en')
+                        }}
+                      </button>
+                    </div>
+                    <input
+                      v-model="question.questionEn"
+                      class="question-prompt-input"
+                      :aria-label="$t('interview.questionEnLabel')"
+                      :placeholder="$t('interview.questionEnPlaceholder')"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <textarea
+                      :id="`answer-${question.id}-en`"
+                      v-model="question.answerEn"
+                      v-autosize
+                      class="question-textarea"
+                      :aria-label="`${$t('interview.answerLabel')} (EN)`"
+                      :placeholder="$t('interview.answerEnPlaceholder')"
+                      @input="onTextareaInput"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <div v-if="answerStats(question.answerEn)" class="question-meta-inline tabular">
+                      {{ answerStats(question.answerEn) }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Inline overwrite preview for re-translation -->
+                <div v-if="aiTranslatePreviews[question.id]" class="ai-translate-preview">
+                  <div class="row-between wrap" style="gap: 8px">
+                    <div class="row" style="gap: 6px">
+                      <Icon name="languages" :size="15" class="text-info" />
+                      <strong>
+                        {{
+                          $t('ai.translatePreviewTitle', {
+                            lang: aiTranslatePreviews[question.id]!.targetLang.toUpperCase(),
+                          })
+                        }}
+                      </strong>
+                    </div>
+                    <div class="row" style="gap: 6px">
+                      <button
+                        type="button"
+                        class="btn btn-primary btn-sm"
+                        @click="applyTranslationPreview(question)"
+                      >
+                        {{ $t('ai.translateApplyOverwrite') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        @click="dismissTranslationPreview(question.id)"
+                      >
+                        {{ $t('common.close') }}
+                      </button>
+                    </div>
+                  </div>
+                  <p class="card-hint">
+                    {{
+                      $t('ai.translatePreviewHint', {
+                        lang: aiTranslatePreviews[question.id]!.targetLang.toUpperCase(),
+                      })
+                    }}
+                  </p>
+                  <div v-if="aiTranslatePreviews[question.id]!.translatedQuestion">
+                    <div class="field-label">
+                      {{
+                        aiTranslatePreviews[question.id]!.targetLang === 'en'
+                          ? $t('interview.questionEnLabel')
+                          : $t('interview.questionViLabel')
+                      }}
+                    </div>
+                    <p class="mt-4"><strong>{{ aiTranslatePreviews[question.id]!.translatedQuestion }}</strong></p>
+                  </div>
+                  <div v-if="aiTranslatePreviews[question.id]!.translatedAnswer">
+                    <div class="field-label">{{ $t('interview.answerLabel') }}</div>
+                    <p class="text-soft mt-4" style="white-space: pre-line">
+                      {{ aiTranslatePreviews[question.id]!.translatedAnswer }}
+                    </p>
+                  </div>
+                </div>
 
                 <div class="question-footer">
                   <div class="question-footer-left">
@@ -981,14 +1752,44 @@ onMounted(async () => {
 
                     <div class="question-meta-inline tabular">
                       <span>{{ $t('interview.questionReviewed', { date: formatDateTime(question.lastReviewedAt) }) }}</span>
-                      <template v-if="answerStats(question.answer)">
+                      <template
+                        v-if="
+                          getCardMode(question) !== 'both' &&
+                          answerStats(getCardMode(question) === 'en' ? question.answerEn : question.answerVi)
+                        "
+                      >
                         <span class="sep">·</span>
-                        <span>{{ answerStats(question.answer) }}</span>
+                        <span>
+                          {{ answerStats(getCardMode(question) === 'en' ? question.answerEn : question.answerVi) }}
+                        </span>
                       </template>
                     </div>
                   </div>
 
                   <div class="question-footer-right">
+                    <div
+                      v-if="getCardMode(question) === 'both'"
+                      class="lang-segmented"
+                      role="group"
+                      :aria-label="$t('ai.reviewLangAria')"
+                    >
+                      <button
+                        type="button"
+                        class="lang-seg-btn"
+                        :class="{ active: getActiveReviewLang(question) === 'vi' }"
+                        @click="setCardReviewLang(question.id, 'vi')"
+                      >
+                        VI
+                      </button>
+                      <button
+                        type="button"
+                        class="lang-seg-btn"
+                        :class="{ active: getActiveReviewLang(question) === 'en' }"
+                        @click="setCardReviewLang(question.id, 'en')"
+                      >
+                        EN
+                      </button>
+                    </div>
                     <button
                       type="button"
                       class="btn btn-sm"
@@ -1000,7 +1801,7 @@ onMounted(async () => {
                       {{
                         aiReviewingId === question.id
                           ? $t('ai.interviewReviewing')
-                          : $t('ai.interviewReviewBtn')
+                          : `${$t('ai.interviewReviewBtn')} (${getActiveReviewLang(question).toUpperCase()})`
                       }}
                     </button>
                     <button
@@ -1028,7 +1829,13 @@ onMounted(async () => {
                   <div class="row-between wrap" style="gap: 8px">
                     <div class="row" style="gap: 6px">
                       <Icon name="sparkles" :size="16" class="text-info" />
-                      <strong>{{ $t('ai.interviewResultTitle') }}</strong>
+                      <strong>
+                        {{
+                          $t('ai.interviewResultTitleLang', {
+                            lang: aiReviews[question.id]!.answerLang.toUpperCase(),
+                          })
+                        }}
+                      </strong>
                     </div>
                     <span class="badge badge-info tabular">
                       {{
@@ -1069,7 +1876,9 @@ onMounted(async () => {
 
                   <div class="mt-12">
                     <div class="row-between wrap" style="gap: 8px">
-                      <span class="field-label">{{ $t('ai.interviewImprovedAnswer') }}</span>
+                      <span class="field-label">
+                        {{ $t('ai.interviewImprovedAnswer') }} ({{ aiReviews[question.id]!.answerLang.toUpperCase() }})
+                      </span>
                       <button
                         type="button"
                         class="btn btn-sm"
@@ -1091,7 +1900,7 @@ onMounted(async () => {
                         :key="idx"
                         type="button"
                         class="btn btn-sm"
-                        @click="addFollowUpQuestion(topic, followUp)"
+                        @click="addFollowUpQuestion(topic, followUp, aiReviews[question.id]!.answerLang)"
                       >
                         <Icon name="plus" :size="13" /> {{ followUp }}
                       </button>

@@ -3,14 +3,21 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
   AiInterviewReviewResponse,
+  InterviewLang,
   InterviewQuestion,
   InterviewTopic,
 } from '@shared/types';
+import {
+  getQuestionByLang,
+  needsTranslationTo,
+  oppositeInterviewLang,
+} from '@shared/interview-lang';
 import {
   getReviewIntervalDays,
   isQuestionDue,
   sortDueQuestions,
 } from '@shared/spaced-repetition';
+import { currentLocale } from '../i18n';
 import { api, ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useToast } from '../composables/useToast';
@@ -23,6 +30,18 @@ type PracticeScope = 'due' | 'weak' | 'all';
 interface PracticeCard {
   topic: InterviewTopic;
   question: InterviewQuestion;
+}
+
+const PRACTICE_LANG_KEY = 'lr_practice_lang';
+
+function readInitialPracticeLang(): InterviewLang {
+  try {
+    const saved = window.localStorage.getItem(PRACTICE_LANG_KEY);
+    if (saved === 'vi' || saved === 'en') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return currentLocale() === 'en' ? 'en' : 'vi';
 }
 
 const props = defineProps<{
@@ -38,16 +57,29 @@ const toast = useToast();
 
 const scope = ref<PracticeScope>('due');
 const selectedTopicId = ref<string>('all');
+const practiceLang = ref<InterviewLang>(readInitialPracticeLang());
 const queue = ref<PracticeCard[]>([]);
 const cursor = ref(0);
 const flipped = ref(false);
+const showOtherLangAnswer = ref(false);
 const draftAnswer = ref('');
 const saveDraftOnRate = ref(false);
 const saving = ref(false);
 const aiReviewing = ref(false);
+const aiTranslating = ref(false);
 const aiReview = ref<AiInterviewReviewResponse | null>(null);
 const reviewedRatings = ref<number[]>([]);
 const roundDone = ref(false);
+
+watch(practiceLang, (lang) => {
+  showOtherLangAnswer.value = false;
+  aiReview.value = null;
+  try {
+    window.localStorage.setItem(PRACTICE_LANG_KEY, lang);
+  } catch {
+    // Ignore storage errors
+  }
+});
 
 const allCards = computed<PracticeCard[]>(() =>
   props.topics.flatMap((topic) =>
@@ -89,6 +121,7 @@ function buildQueue() {
     .filter((item): item is PracticeCard => Boolean(item));
   cursor.value = 0;
   flipped.value = false;
+  showOtherLangAnswer.value = false;
   draftAnswer.value = '';
   saveDraftOnRate.value = false;
   aiReview.value = null;
@@ -111,6 +144,32 @@ const currentCard = computed<PracticeCard | null>(() =>
   !roundDone.value ? queue.value[cursor.value] ?? null : null,
 );
 
+const otherLang = computed<InterviewLang>(() => oppositeInterviewLang(practiceLang.value));
+
+const currentQuestionInfo = computed(() => {
+  if (!currentCard.value) return { text: '', isFallback: false, actualLang: practiceLang.value };
+  return getQuestionByLang(currentCard.value.question, practiceLang.value);
+});
+
+const activeSavedAnswer = computed(() => {
+  if (!currentCard.value) return '';
+  return practiceLang.value === 'en'
+    ? currentCard.value.question.answerEn
+    : currentCard.value.question.answerVi;
+});
+
+const otherSavedAnswer = computed(() => {
+  if (!currentCard.value) return '';
+  return otherLang.value === 'en'
+    ? currentCard.value.question.answerEn
+    : currentCard.value.question.answerVi;
+});
+
+const canQuickTranslateCurrent = computed(() => {
+  if (!currentCard.value) return false;
+  return needsTranslationTo(currentCard.value.question, practiceLang.value);
+});
+
 const progressPercent = computed(() => {
   if (queue.value.length === 0) return 0;
   const doneCount = roundDone.value ? queue.value.length : cursor.value;
@@ -128,14 +187,38 @@ function flipCard() {
   flipped.value = !flipped.value;
 }
 
+async function quickTranslateCard() {
+  if (!currentCard.value || aiTranslating.value) return;
+  const targetLang = practiceLang.value;
+  aiTranslating.value = true;
+  try {
+    const result = await api.aiInterviewTranslate({
+      questionId: currentCard.value.question.id,
+      targetLang,
+      save: true,
+      overwrite: false,
+    });
+    if (result.question) {
+      Object.assign(currentCard.value.question, result.question);
+      toast.success(t('ai.translateSavedToast', { lang: targetLang.toUpperCase() }));
+      emit('updated');
+    }
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
+  } finally {
+    aiTranslating.value = false;
+  }
+}
+
 async function runAiReview() {
   if (!currentCard.value || aiReviewing.value) return;
   aiReviewing.value = true;
   try {
-    const answerText = draftAnswer.value.trim() || currentCard.value.question.answer;
+    const answerText = draftAnswer.value.trim() || activeSavedAnswer.value;
     aiReview.value = await api.aiInterviewReview({
       questionId: currentCard.value.question.id,
       answer: answerText,
+      answerLang: practiceLang.value,
     });
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -147,12 +230,19 @@ async function runAiReview() {
 async function applyAiImprovedAnswer() {
   if (!currentCard.value || !aiReview.value) return;
   try {
-    const updated = await api.updateQuestion(currentCard.value.question.id, {
-      answer: aiReview.value.improvedAnswer,
-      confidenceLevel: aiReview.value.suggestedConfidence,
-    });
-    currentCard.value.question.answer = updated.answer;
-    currentCard.value.question.confidenceLevel = updated.confidenceLevel;
+    const targetLang = aiReview.value.answerLang;
+    const payload =
+      targetLang === 'en'
+        ? {
+            answerEn: aiReview.value.improvedAnswer,
+            confidenceLevel: aiReview.value.suggestedConfidence,
+          }
+        : {
+            answerVi: aiReview.value.improvedAnswer,
+            confidenceLevel: aiReview.value.suggestedConfidence,
+          };
+    const updated = await api.updateQuestion(currentCard.value.question.id, payload);
+    Object.assign(currentCard.value.question, updated);
     toast.success(t('ai.interviewAppliedToast'));
     emit('updated');
   } catch (err) {
@@ -169,18 +259,21 @@ async function rateCard(level: number) {
       lastReviewedAt: new Date().toISOString(),
     };
     if (saveDraftOnRate.value && draftAnswer.value.trim()) {
-      payload.answer = draftAnswer.value.trim();
+      if (practiceLang.value === 'en') {
+        payload.answerEn = draftAnswer.value.trim();
+      } else {
+        payload.answerVi = draftAnswer.value.trim();
+      }
     }
     const updated = await api.updateQuestion(currentCard.value.question.id, payload);
-    currentCard.value.question.confidenceLevel = updated.confidenceLevel;
-    currentCard.value.question.lastReviewedAt = updated.lastReviewedAt;
-    currentCard.value.question.answer = updated.answer;
+    Object.assign(currentCard.value.question, updated);
     reviewedRatings.value.push(level);
     emit('updated');
 
     if (cursor.value + 1 < queue.value.length) {
       cursor.value += 1;
       flipped.value = false;
+      showOtherLangAnswer.value = false;
       draftAnswer.value = '';
       saveDraftOnRate.value = false;
       aiReview.value = null;
@@ -245,6 +338,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         </div>
 
         <div class="filter-controls" style="gap: 8px">
+          <div class="lang-segmented" role="group" :aria-label="$t('practice.langAria')">
+            <button
+              type="button"
+              class="lang-seg-btn"
+              :class="{ active: practiceLang === 'vi' }"
+              :aria-pressed="practiceLang === 'vi'"
+              @click="practiceLang = 'vi'"
+            >
+              {{ $t('interview.langVi') }}
+            </button>
+            <button
+              type="button"
+              class="lang-seg-btn"
+              :class="{ active: practiceLang === 'en' }"
+              :aria-pressed="practiceLang === 'en'"
+              @click="practiceLang = 'en'"
+            >
+              {{ $t('interview.langEn') }}
+            </button>
+          </div>
           <select
             v-model="selectedTopicId"
             class="select input-sm filter-select"
@@ -304,6 +417,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         <div class="row wrap" style="gap: 6px">
           <span class="badge badge-info">{{ currentCard.topic.category }}</span>
           <span class="badge badge-outline">{{ currentCard.topic.name }}</span>
+          <span class="badge badge-neutral">{{ practiceLang.toUpperCase() }}</span>
           <span class="badge badge-neutral tabular">
             {{
               currentCard.question.confidenceLevel
@@ -321,13 +435,42 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         <ProgressBar :value="progressPercent" size="sm" tone="accent" />
       </div>
 
-      <h2 class="flashcard-question mt-16">{{ currentCard.question.question }}</h2>
+      <h2 class="flashcard-question mt-16">{{ currentQuestionInfo.text }}</h2>
+
+      <div v-if="currentQuestionInfo.isFallback" class="practice-lang-notice mt-12">
+        <span class="muted">
+          {{
+            $t('practice.missingQuestionNotice', {
+              target: practiceLang.toUpperCase(),
+              fallback: currentQuestionInfo.actualLang.toUpperCase(),
+            })
+          }}
+        </span>
+        <button
+          v-if="canQuickTranslateCurrent"
+          type="button"
+          class="btn btn-sm"
+          :disabled="aiTranslating"
+          @click="quickTranslateCard"
+        >
+          <span v-if="aiTranslating" class="spinner" />
+          <Icon v-else name="languages" :size="14" />
+          {{
+            aiTranslating
+              ? $t('ai.translating')
+              : $t('practice.quickTranslateTo', { lang: practiceLang.toUpperCase() })
+          }}
+        </button>
+      </div>
+
       <p class="card-hint mt-8 tabular">
         {{ $t('interview.questionReviewed', { date: formatDateTime(currentCard.question.lastReviewedAt) }) }}
       </p>
 
       <div class="field mt-16">
-        <label class="field-label" for="practice-draft">{{ $t('practice.draftLabel') }}</label>
+        <label class="field-label" for="practice-draft">
+          {{ $t('practice.draftLabel') }} ({{ practiceLang.toUpperCase() }})
+        </label>
         <textarea
           id="practice-draft"
           v-model="draftAnswer"
@@ -349,27 +492,76 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         >
           <span v-if="aiReviewing" class="spinner" />
           <Icon v-else name="sparkles" :size="15" />
-          {{ aiReviewing ? $t('ai.interviewReviewing') : $t('ai.interviewReviewBtn') }}
+          {{
+            aiReviewing
+              ? $t('ai.interviewReviewing')
+              : `${$t('ai.interviewReviewBtn')} (${practiceLang.toUpperCase()})`
+          }}
         </button>
         <span class="kbd kbd-desktop-only" style="margin-left: auto">{{ $t('practice.shortcutHint') }}</span>
       </div>
 
       <div v-if="flipped" class="feature-card mt-16">
-        <div class="field-label">{{ $t('practice.savedAnswerTitle') }}</div>
-        <p v-if="currentCard.question.answer.trim()" class="mt-8" style="white-space: pre-line">
-          {{ currentCard.question.answer }}
+        <div class="row-between wrap" style="gap: 8px">
+          <div class="field-label">
+            {{ $t('practice.savedAnswerTitle') }} ({{ practiceLang.toUpperCase() }})
+          </div>
+          <button
+            v-if="otherSavedAnswer.trim()"
+            type="button"
+            class="link-btn"
+            @click="showOtherLangAnswer = !showOtherLangAnswer"
+          >
+            {{
+              showOtherLangAnswer
+                ? $t('practice.hideOtherAnswer', { lang: otherLang.toUpperCase() })
+                : $t('practice.showOtherAnswer', { lang: otherLang.toUpperCase() })
+            }}
+          </button>
+        </div>
+
+        <p v-if="activeSavedAnswer.trim()" class="mt-8" style="white-space: pre-line">
+          {{ activeSavedAnswer }}
         </p>
-        <p v-else class="muted mt-8">{{ $t('practice.noSavedAnswer') }}</p>
+        <div v-else class="practice-lang-notice mt-8">
+          <span class="muted">
+            {{ $t('practice.missingAnswerNotice', { target: practiceLang.toUpperCase() }) }}
+          </span>
+          <button
+            v-if="canQuickTranslateCurrent"
+            type="button"
+            class="btn btn-sm"
+            :disabled="aiTranslating"
+            @click="quickTranslateCard"
+          >
+            <span v-if="aiTranslating" class="spinner" />
+            <Icon v-else name="languages" :size="14" />
+            {{
+              aiTranslating
+                ? $t('ai.translating')
+                : $t('practice.quickTranslateTo', { lang: practiceLang.toUpperCase() })
+            }}
+          </button>
+        </div>
+
+        <div v-if="showOtherLangAnswer && otherSavedAnswer.trim()" class="practice-alt-answer">
+          <div class="field-label">{{ otherLang.toUpperCase() }}</div>
+          <p class="text-soft mt-4" style="white-space: pre-line">{{ otherSavedAnswer }}</p>
+        </div>
 
         <label v-if="draftAnswer.trim()" class="check-item mt-12" style="border: 0; padding: 4px 0">
           <input v-model="saveDraftOnRate" type="checkbox" />
-          <span class="check-label">{{ $t('practice.overwriteWithDraft') }}</span>
+          <span class="check-label">
+            {{ $t('practice.overwriteWithDraftLang', { lang: practiceLang.toUpperCase() }) }}
+          </span>
         </label>
       </div>
 
       <div v-if="aiReview" class="ai-review-box mt-16">
         <div class="row-between wrap" style="gap: 8px">
-          <strong>{{ $t('ai.interviewResultTitle') }}</strong>
+          <strong>
+            {{ $t('ai.interviewResultTitleLang', { lang: aiReview.answerLang.toUpperCase() }) }}
+          </strong>
           <span class="badge badge-info tabular">
             {{ $t('ai.interviewSuggestedConfidence', { level: aiReview.suggestedConfidence }) }}
           </span>
@@ -385,7 +577,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         </div>
         <div class="mt-12">
           <div class="row-between wrap" style="gap: 8px">
-            <span class="field-label">{{ $t('ai.interviewImprovedAnswer') }}</span>
+            <span class="field-label">
+              {{ $t('ai.interviewImprovedAnswer') }} ({{ aiReview.answerLang.toUpperCase() }})
+            </span>
             <button type="button" class="btn btn-sm" @click="applyAiImprovedAnswer">
               {{ $t('ai.interviewApplyAnswer') }}
             </button>

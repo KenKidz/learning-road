@@ -35,11 +35,12 @@ import {
   TASK_TYPES,
   TOPIC_KINDS,
 } from '../../shared/types';
+import { splitSingleLangFields } from '../../shared/interview-lang';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
 import { isValidDateString } from '../lib/dates';
 import { parseInput } from '../lib/validate';
-import { serializeCourse, serializeTopic } from '../services/serializers';
+import { serializeCourse, serializeInterviewQuestion, serializeTopic } from '../services/serializers';
 import { loadCourses } from '../services/courses';
 import { loadSessionDtos, loadTaskDtos } from '../services/tasks';
 import { getSettingsRow, serializeSettings } from '../services/settings';
@@ -140,16 +141,50 @@ const importProject = z.object({
   features: z.array(importFeature),
 });
 
-const importQuestion = z.object({
-  id: z.number().int().positive(),
-  topicId: z.number().int().positive(),
-  question: z.string().min(1),
-  answer: z.string(),
-  confidenceLevel: z.number().int().min(0).max(5).nullable(),
-  lastReviewedAt: nullableDateTime,
-  createdAt: dateTime,
-  updatedAt: dateTime,
-});
+const importQuestion = z
+  .object({
+    id: z.number().int().positive(),
+    topicId: z.number().int().positive(),
+    question: z.string().optional(),
+    answer: z.string().optional(),
+    questionVi: z.string().optional(),
+    questionEn: z.string().optional(),
+    answerVi: z.string().optional(),
+    answerEn: z.string().optional(),
+    confidenceLevel: z.number().int().min(0).max(5).nullable(),
+    lastReviewedAt: nullableDateTime,
+    createdAt: dateTime,
+    updatedAt: dateTime,
+  })
+  .refine(
+    (q) =>
+      Boolean(q.question?.trim()) ||
+      Boolean(q.questionVi?.trim()) ||
+      Boolean(q.questionEn?.trim()),
+    { message: 'Câu hỏi không được để trống.' },
+  );
+
+function normalizeImportedQuestion(q: z.infer<typeof importQuestion>): {
+  questionVi: string;
+  questionEn: string;
+  answerVi: string;
+  answerEn: string;
+} {
+  if (
+    q.questionVi !== undefined ||
+    q.questionEn !== undefined ||
+    q.answerVi !== undefined ||
+    q.answerEn !== undefined
+  ) {
+    return {
+      questionVi: q.questionVi ?? '',
+      questionEn: q.questionEn ?? '',
+      answerVi: q.answerVi ?? '',
+      answerEn: q.answerEn ?? '',
+    };
+  }
+  return splitSingleLangFields(q.question ?? '', q.answer ?? '');
+}
 
 const importInterviewTopic = z.object({
   id: z.number().int().positive(),
@@ -272,16 +307,7 @@ async function buildExport(db: AppDb): Promise<ExportPayload> {
     updatedAt: topic.updatedAt.toISOString(),
     questions: questionRows
       .filter((question) => question.topicId === topic.id)
-      .map((question) => ({
-        id: question.id,
-        topicId: question.topicId,
-        question: question.question,
-        answer: question.answer,
-        confidenceLevel: question.confidenceLevel,
-        lastReviewedAt: question.lastReviewedAt ? question.lastReviewedAt.toISOString() : null,
-        createdAt: question.createdAt.toISOString(),
-        updatedAt: question.updatedAt.toISOString(),
-      })),
+      .map(serializeInterviewQuestion),
   }));
 
   return {
@@ -507,11 +533,14 @@ async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
         updatedAt: new Date(topic.updatedAt),
       });
       for (const question of topic.questions) {
+        const fields = normalizeImportedQuestion(question);
         await tx.insert(interviewQuestions).values({
           id: question.id,
           topicId: topic.id,
-          question: question.question,
-          answer: question.answer,
+          questionVi: fields.questionVi,
+          questionEn: fields.questionEn,
+          answerVi: fields.answerVi,
+          answerEn: fields.answerEn,
           confidenceLevel: question.confidenceLevel,
           lastReviewedAt: toDate(question.lastReviewedAt),
           createdAt: new Date(question.createdAt),
@@ -1033,9 +1062,11 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
     const topicByKey = new Map(
       existingTopics.map((t) => [interviewTopicKey(t.name, t.category), t.id]),
     );
-    const existingQuestionKeys = new Set(
-      existingQuestions.map((q) => interviewQuestionKey(q.topicId, q.question)),
-    );
+    const existingQuestionKeys = new Set<string>();
+    for (const q of existingQuestions) {
+      if (q.questionVi.trim()) existingQuestionKeys.add(interviewQuestionKey(q.topicId, q.questionVi));
+      if (q.questionEn.trim()) existingQuestionKeys.add(interviewQuestionKey(q.topicId, q.questionEn));
+    }
     const interviewTopicIdMap = new Map<number, number>();
 
     for (const topic of data.interviewTopics) {
@@ -1065,18 +1096,26 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
       interviewTopicIdMap.set(topic.id, targetTopicId);
 
       for (const question of topic.questions) {
-        const qKey = interviewQuestionKey(targetTopicId, question.question);
-        if (!existingQuestionKeys.has(qKey)) {
+        const fields = normalizeImportedQuestion(question);
+        const candidateKeys = [fields.questionVi, fields.questionEn]
+          .filter((text) => text.trim().length > 0)
+          .map((text) => interviewQuestionKey(targetTopicId, text));
+        const alreadyExists = candidateKeys.some((qKey) => existingQuestionKeys.has(qKey));
+        if (!alreadyExists) {
           await tx.insert(interviewQuestions).values({
             topicId: targetTopicId,
-            question: question.question,
-            answer: question.answer,
+            questionVi: fields.questionVi,
+            questionEn: fields.questionEn,
+            answerVi: fields.answerVi,
+            answerEn: fields.answerEn,
             confidenceLevel: question.confidenceLevel,
             lastReviewedAt: toDate(question.lastReviewedAt),
             createdAt: new Date(question.createdAt),
             updatedAt: new Date(question.updatedAt),
           });
-          existingQuestionKeys.add(qKey);
+          for (const qKey of candidateKeys) {
+            existingQuestionKeys.add(qKey);
+          }
         }
       }
     }

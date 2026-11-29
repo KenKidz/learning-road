@@ -103,8 +103,10 @@ export function searchRouter(db: AppDb): Router {
           .from(interviewQuestions)
           .where(
             or(
-              ilike(interviewQuestions.question, pattern),
-              ilike(interviewQuestions.answer, pattern),
+              ilike(interviewQuestions.questionVi, pattern),
+              ilike(interviewQuestions.questionEn, pattern),
+              ilike(interviewQuestions.answerVi, pattern),
+              ilike(interviewQuestions.answerEn, pattern),
             ),
           )
           .orderBy(desc(interviewQuestions.updatedAt))
@@ -171,14 +173,31 @@ export function searchRouter(db: AppDb): Router {
           badge: t.status,
           route: `/interview?topicId=${t.id}`,
         })),
-        interviewQuestions: questionRows.map((question) => ({
-          id: question.id,
-          title: question.question,
-          subtitle: question.answer ? question.answer.slice(0, 80) : undefined,
-          badge:
-            question.confidenceLevel !== null ? `${question.confidenceLevel}/5` : undefined,
-          route: `/interview?topicId=${question.topicId}`,
-        })),
+        interviewQuestions: questionRows.map((question) => {
+          const lowerQ = q.toLowerCase();
+          const matchedEn =
+            question.questionEn.toLowerCase().includes(lowerQ) ||
+            question.answerEn.toLowerCase().includes(lowerQ);
+          const matchedVi =
+            question.questionVi.toLowerCase().includes(lowerQ) ||
+            question.answerVi.toLowerCase().includes(lowerQ);
+          const title =
+            matchedEn && !matchedVi
+              ? question.questionEn || question.questionVi
+              : question.questionVi || question.questionEn;
+          const answerText =
+            matchedEn && !matchedVi
+              ? question.answerEn || question.answerVi
+              : question.answerVi || question.answerEn;
+          return {
+            id: question.id,
+            title,
+            subtitle: answerText ? answerText.slice(0, 80) : undefined,
+            badge:
+              question.confidenceLevel !== null ? `${question.confidenceLevel}/5` : undefined,
+            route: `/interview?topicId=${question.topicId}`,
+          };
+        }),
         jobs: jobRows.map((j) => ({
           id: j.id,
           title: `${j.company} — ${j.position}`,

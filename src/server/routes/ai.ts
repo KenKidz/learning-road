@@ -1,6 +1,9 @@
 import { Router, type Request } from 'express';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { INTERVIEW_LANGS } from '../../shared/types';
 import type { AppDb } from '../db/client';
+import { interviewTopics } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
 import { parseInput } from '../lib/validate';
@@ -18,13 +21,17 @@ import {
   generateWeeklyCoaching,
   getAiStatus,
   reviewInterviewAnswer,
+  streamTranslateInterviewTopic,
   streamWeeklyCoaching,
   testAiConnection,
+  translateInterviewQuestion,
+  translateInterviewTopic,
 } from '../services/ai';
 
 const WINDOW_MS = 5 * 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 20;
 const aiRateMap = new Map<string, { count: number; firstAt: number }>();
+const activeTopicTranslateClients = new Set<string>();
 
 function clientKey(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? 'unknown';
@@ -50,6 +57,7 @@ function checkAiRateLimit(req: Request): void {
 
 export function resetAiRateLimitForTests(): void {
   aiRateMap.clear();
+  activeTopicTranslateClients.clear();
 }
 
 const localeSchema = z.enum(['vi', 'en']).optional();
@@ -57,8 +65,30 @@ const localeSchema = z.enum(['vi', 'en']).optional();
 const interviewReviewRequestSchema = z
   .object({
     questionId: z.number().int().positive(),
-    answer: z.string().max(4000).optional(),
+    answer: z.string().max(20000).optional(),
+    answerLang: z.enum(INTERVIEW_LANGS).optional(),
     locale: localeSchema,
+  })
+  .strict();
+
+const interviewTranslateRequestSchema = z
+  .object({
+    questionId: z.number().int().positive(),
+    targetLang: z.enum(INTERVIEW_LANGS),
+    sourceLang: z.enum(INTERVIEW_LANGS).optional(),
+    questionText: z.string().max(2000).optional(),
+    answerText: z.string().max(20000).optional(),
+    save: z.boolean().optional(),
+    overwrite: z.boolean().optional(),
+  })
+  .strict();
+
+const interviewTopicTranslateRequestSchema = z
+  .object({
+    topicId: z.number().int().positive(),
+    targetLang: z.enum(INTERVIEW_LANGS),
+    overwrite: z.boolean().optional(),
+    stream: z.boolean().optional(),
   })
   .strict();
 
@@ -220,6 +250,99 @@ export function aiRouter(db: AppDb): Router {
       const input = parseInput(interviewReviewRequestSchema, req.body);
       const result = await reviewInterviewAnswer(db, input);
       res.json(result);
+    }),
+  );
+
+  router.post(
+    '/interview-translate',
+    asyncHandler(async (req, res) => {
+      checkAiRateLimit(req);
+      const input = parseInput(interviewTranslateRequestSchema, req.body);
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+      const result = await translateInterviewQuestion(db, input, abortController.signal);
+      res.json(result);
+    }),
+  );
+
+  router.post(
+    '/interview-translate-topic',
+    asyncHandler(async (req, res) => {
+      const key = clientKey(req);
+      if (activeTopicTranslateClients.has(key)) {
+        throw new AppError(
+          409,
+          'AI_BATCH_IN_PROGRESS',
+          'Đang có tiến trình dịch chủ đề khác chạy. Vui lòng đợi xong hoặc bấm Dừng.',
+        );
+      }
+
+      checkAiRateLimit(req);
+      const input = parseInput(interviewTopicTranslateRequestSchema, req.body);
+
+      const config = await resolveAiConfig(db);
+      assertAiConfigured(config);
+
+      const [topicRow] = await db
+        .select({ id: interviewTopics.id })
+        .from(interviewTopics)
+        .where(eq(interviewTopics.id, input.topicId))
+        .limit(1);
+      if (!topicRow) {
+        throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
+      }
+
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+
+      const wantsStream =
+        input.stream === true ||
+        (input.stream === undefined &&
+          (req.headers.accept?.includes('text/event-stream') ?? false));
+
+      activeTopicTranslateClients.add(key);
+      try {
+        if (!wantsStream) {
+          const result = await translateInterviewTopic(db, input, abortController.signal);
+          res.json(result);
+          return;
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        try {
+          for await (const event of streamTranslateInterviewTopic(
+            db,
+            input,
+            abortController.signal,
+          )) {
+            if (abortController.signal.aborted) break;
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+        } catch (error) {
+          if (!abortController.signal.aborted) {
+            const code = error instanceof AppError ? error.code : 'AI_PROVIDER_ERROR';
+            const message =
+              error instanceof Error ? error.message : 'Không thể hoàn tất dịch chủ đề bằng AI.';
+            res.write(`data: ${JSON.stringify({ type: 'error', code, message })}\n\n`);
+          }
+        } finally {
+          res.end();
+        }
+      } finally {
+        activeTopicTranslateClients.delete(key);
+      }
     }),
   );
 

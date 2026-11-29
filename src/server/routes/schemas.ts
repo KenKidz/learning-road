@@ -3,6 +3,7 @@ import {
   COURSE_CATEGORIES,
   COURSE_STATUSES,
   FEATURE_STATUSES,
+  INTERVIEW_LANGS,
   INTERVIEW_STATUSES,
   JOB_STATUSES,
   NOTE_RELATED_TYPES,
@@ -154,15 +155,31 @@ export const interviewTopicCreateSchema = z
   .strict();
 export const interviewTopicUpdateSchema = interviewTopicCreateSchema.partial();
 
-export const interviewQuestionCreateSchema = z
+const interviewQuestionBaseSchema = z
   .object({
-    question: z.string().trim().min(1).max(2000),
+    question: z.string().trim().max(2000).optional(),
     answer: text().optional(),
+    questionVi: z.string().trim().max(2000).optional(),
+    questionEn: z.string().trim().max(2000).optional(),
+    answerVi: text().optional(),
+    answerEn: text().optional(),
+    lang: z.enum(INTERVIEW_LANGS).optional(),
     confidenceLevel: z.number().int().min(0).max(5).nullable().optional(),
     lastReviewedAt: dateTime.nullable().optional(),
   })
   .strict();
-export const interviewQuestionUpdateSchema = interviewQuestionCreateSchema.partial();
+
+export const interviewQuestionCreateSchema = interviewQuestionBaseSchema.refine(
+  (value) =>
+    Boolean(value.question?.trim()) ||
+    Boolean(value.questionVi?.trim()) ||
+    Boolean(value.questionEn?.trim()),
+  {
+    message: 'Câu hỏi không được để trống.',
+    path: ['question'],
+  },
+);
+export const interviewQuestionUpdateSchema = interviewQuestionBaseSchema;
 
 export const interviewChecklistCreateSchema = z
   .object({

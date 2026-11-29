@@ -1,5 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import {
+  getQuestionByLang,
+  needsTranslationTo,
+  oppositeInterviewLang,
+  type InterviewLang,
+} from '../../shared/interview-lang';
 import type { AppDb } from '../db/client';
 import { interviewQuestions, interviewTopics } from '../db/schema';
 import { AppError } from '../lib/errors';
@@ -9,6 +15,11 @@ import {
   TASK_TYPES,
   type AiInterviewReviewRequest,
   type AiInterviewReviewResponse,
+  type AiInterviewTopicTranslateEvent,
+  type AiInterviewTopicTranslateRequest,
+  type AiInterviewTopicTranslateResponse,
+  type AiInterviewTranslateRequest,
+  type AiInterviewTranslateResponse,
   type AiStatus,
   type AiStudyPlanRequest,
   type AiStudyPlanResponse,
@@ -17,6 +28,7 @@ import {
   type AiTestResponse,
   type AiWeeklyCoachRequest,
   type AiWeeklyCoachResponse,
+  type InterviewQuestion,
 } from '../../shared/types';
 import {
   buildAiRequestHeaders,
@@ -27,6 +39,7 @@ import {
 } from './ai-settings';
 import { loadCourses, toCourseSummaries } from './courses';
 import { buildDashboard } from './dashboard';
+import { serializeInterviewQuestion } from './serializers';
 import { getSettingsRow, serializeSettings } from './settings';
 import { loadTaskDtos } from './tasks';
 
@@ -354,33 +367,53 @@ export async function reviewInterviewAnswer(
   }
 
   const siblingQuestions = await db
-    .select({ question: interviewQuestions.question })
+    .select({
+      questionVi: interviewQuestions.questionVi,
+      questionEn: interviewQuestions.questionEn,
+    })
     .from(interviewQuestions)
     .where(eq(interviewQuestions.topicId, topicRow.id));
 
   const settings = serializeSettings(await getSettingsRow(db));
-  const candidateAnswer = (input.answer ?? questionRow.answer).trim();
-  const lang = input.locale === 'en' ? 'English' : 'Vietnamese';
+  const answerLang: InterviewLang =
+    input.answerLang ??
+    input.locale ??
+    (questionRow.questionVi.trim() || questionRow.answerVi.trim() ? 'vi' : 'en');
+  const storedAnswer = answerLang === 'en' ? questionRow.answerEn : questionRow.answerVi;
+  const candidateAnswer = (input.answer ?? storedAnswer).trim();
+  const resolvedQuestion = getQuestionByLang(questionRow, answerLang).text;
+  const feedbackLang = input.locale === 'en' ? 'English' : 'Vietnamese';
+  const targetAnswerLangName = answerLang === 'en' ? 'English' : 'Vietnamese';
+
+  const languageInstruction =
+    feedbackLang === targetAnswerLangName
+      ? `Respond in ${feedbackLang} and return ONLY a valid JSON object matching this exact schema:`
+      : `Write "summary", "strengths", and "missingPoints" in ${feedbackLang}, and write "improvedAnswer" and "followUpQuestions" strictly in ${targetAnswerLangName}. Return ONLY a valid JSON object matching this exact schema:`;
 
   const systemPrompt = [
     `You are a strict, constructive Senior Technical Interviewer evaluating a candidate for the role "${settings.targetRole ?? 'Full-stack / Frontend Web Developer'}" (Level: ${settings.level ?? 'Junior-Middle'}, Experience: ${settings.experienceYears ?? 'unspecified'} years).`,
-    `Respond in ${lang} and return ONLY a valid JSON object matching this exact schema:`,
+    languageInstruction,
     `{`,
     `  "suggestedConfidence": number (integer 1-5, where 1 = no answer/very weak, 3 = acceptable basics, 5 = production-ready depth with trade-offs),`,
     `  "summary": string (concise 1-2 sentence evaluation),`,
     `  "strengths": string[] (up to 4 bullet points of what the candidate answered well; empty array if the answer is blank),`,
     `  "missingPoints": string[] (up to 4 key technical concepts, edge cases, or real-world examples missing from the answer),`,
-    `  "improvedAnswer": string (a crisp, interview-ready model answer structured with concept, mechanism, and practical example),`,
-    `  "followUpQuestions": string[] (2-3 realistic follow-up questions an interviewer would ask next, avoiding duplicates of existing questions)`,
+    `  "improvedAnswer": string (a crisp, interview-ready model answer in ${targetAnswerLangName} structured with concept, mechanism, and practical example),`,
+    `  "followUpQuestions": string[] (2-3 realistic follow-up questions in ${targetAnswerLangName} an interviewer would ask next, avoiding duplicates of existing questions)`,
     `}`,
   ].join('\n');
 
   const userPrompt = JSON.stringify({
     topic: topicRow.name,
     category: topicRow.category,
-    question: questionRow.question,
-    candidateAnswer: candidateAnswer || '(Candidate has not written an answer yet — provide key points to cover, suggestedConfidence = 1, and a strong model answer)',
-    existingQuestionsInTopic: siblingQuestions.map((row) => row.question),
+    answerLanguage: targetAnswerLangName,
+    question: resolvedQuestion,
+    candidateAnswer:
+      candidateAnswer ||
+      '(Candidate has not written an answer yet — provide key points to cover, suggestedConfidence = 1, and a strong model answer)',
+    existingQuestionsInTopic: siblingQuestions.map(
+      (row) => getQuestionByLang(row, answerLang).text,
+    ),
   });
 
   const raw = await activeProvider.complete({
@@ -396,12 +429,344 @@ export async function reviewInterviewAnswer(
   const parsed = parseStructuredOutput(interviewReviewOutputSchema, raw);
   return {
     questionId: questionRow.id,
+    answerLang,
     suggestedConfidence: parsed.suggestedConfidence,
     summary: parsed.summary,
     strengths: parsed.strengths,
     missingPoints: parsed.missingPoints,
     improvedAnswer: parsed.improvedAnswer,
     followUpQuestions: parsed.followUpQuestions,
+  };
+}
+
+export const MAX_TOPIC_TRANSLATE_ITEMS = 30;
+
+function isFatalBatchTranslationError(error: unknown): boolean {
+  if (!(error instanceof AppError)) return false;
+  if (error.code === 'AI_NOT_CONFIGURED') return true;
+  if (error.code === 'AI_PROVIDER_ERROR' && /\((401|403)\)/.test(error.message)) {
+    return true;
+  }
+  return false;
+}
+
+export async function translateInterviewQuestion(
+  db: AppDb,
+  input: AiInterviewTranslateRequest,
+  signal?: AbortSignal,
+): Promise<AiInterviewTranslateResponse> {
+  const config = await resolveAiConfig(db);
+  assertAiConfigured(config);
+
+  const targetLang = input.targetLang;
+  const sourceLang = input.sourceLang ?? oppositeInterviewLang(targetLang);
+  if (sourceLang === targetLang) {
+    throw new AppError(422, 'VALIDATION_ERROR', 'Ngôn ngữ nguồn và ngôn ngữ đích phải khác nhau.');
+  }
+
+  const [questionRow] = await db
+    .select()
+    .from(interviewQuestions)
+    .where(eq(interviewQuestions.id, input.questionId))
+    .limit(1);
+  if (!questionRow) {
+    throw AppError.notFound('Không tìm thấy câu hỏi phỏng vấn.');
+  }
+
+  const [topicRow] = await db
+    .select()
+    .from(interviewTopics)
+    .where(eq(interviewTopics.id, questionRow.topicId))
+    .limit(1);
+  if (!topicRow) {
+    throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
+  }
+
+  const existingSourceQuestion =
+    sourceLang === 'vi' ? questionRow.questionVi : questionRow.questionEn;
+  const existingSourceAnswer = sourceLang === 'vi' ? questionRow.answerVi : questionRow.answerEn;
+  const existingTargetQuestion =
+    targetLang === 'vi' ? questionRow.questionVi : questionRow.questionEn;
+  const existingTargetAnswer = targetLang === 'vi' ? questionRow.answerVi : questionRow.answerEn;
+
+  const sourceQuestion = (input.questionText ?? existingSourceQuestion).trim();
+  const sourceAnswer = (input.answerText ?? existingSourceAnswer).trim();
+  const overwrite = input.overwrite === true;
+
+  const translateQuestion = overwrite
+    ? Boolean(sourceQuestion)
+    : !existingTargetQuestion.trim() && Boolean(sourceQuestion);
+  const translateAnswer = overwrite
+    ? Boolean(sourceAnswer)
+    : !existingTargetAnswer.trim() && Boolean(sourceAnswer);
+
+  if (!translateQuestion && !translateAnswer) {
+    if (!sourceQuestion && !sourceAnswer) {
+      throw new AppError(422, 'VALIDATION_ERROR', 'Chưa có nội dung nguồn để dịch.');
+    }
+    throw new AppError(422, 'VALIDATION_ERROR', 'Phiên bản ngôn ngữ đích đã có đủ nội dung.');
+  }
+
+  const settings = serializeSettings(await getSettingsRow(db));
+  const targetLangName = targetLang === 'en' ? 'English' : 'Vietnamese';
+  const sourceLangName = sourceLang === 'en' ? 'English' : 'Vietnamese';
+
+  const styleRules =
+    targetLang === 'en'
+      ? [
+          'Target style (VI -> EN): Write natural, concise, interview-ready spoken English suitable for answering a technical interviewer clearly in 45-90 seconds.',
+          'Preserve bullet points, numbered steps, code identifiers, APIs, and technical depth from the source without inventing facts not present in the source.',
+          'If the source answer contains trailing study notes after a "---" divider (e.g. "Ghi chú:" / "Lưu ý:"), translate them concisely or keep the core answer clean.',
+        ]
+      : [
+          'Target style (EN -> VI): Write natural Vietnamese as spoken by Vietnamese software engineers in technical interviews.',
+          'KEEP standard English technical terminology, APIs, and code identifiers untranslated (e.g., Closure, Event Loop, Microtask Queue, Hydration Mismatch, SSR, Debounce, Stale Closure, AbortController, Promise.all) instead of awkward literal Vietnamese translations.',
+          'Preserve bullet structure, numbered steps, and technical accuracy. If the English source ends with a Vietnamese study note after "---", keep it cleanly without duplication.',
+        ];
+
+  const fieldInstructions: string[] = [];
+  if (translateQuestion) {
+    fieldInstructions.push(
+      `  "translatedQuestion": string (required, natural ${targetLangName} translation of sourceQuestion)`,
+    );
+  } else {
+    fieldInstructions.push(`  "translatedQuestion": "" (must be empty string — not requested)`);
+  }
+  if (translateAnswer) {
+    fieldInstructions.push(
+      `  "translatedAnswer": string (required, natural ${targetLangName} interview-ready translation of sourceAnswer)`,
+    );
+  } else {
+    fieldInstructions.push(
+      `  "translatedAnswer": "" (must be empty string — do NOT invent or generate an answer)`,
+    );
+  }
+
+  const systemPrompt = [
+    `You are a Senior Technical Interview Coach & Bilingual Translator (${sourceLangName} -> ${targetLangName}) preparing a candidate for "${settings.targetRole ?? 'Full-stack / Frontend Web Developer'}" (Level: ${settings.level ?? 'Junior-Middle'}).`,
+    ...styleRules,
+    'Return ONLY a valid JSON object matching this exact schema:',
+    '{',
+    ...fieldInstructions,
+    '}',
+  ].join('\n');
+
+  const userPrompt = JSON.stringify({
+    topic: topicRow.name,
+    category: topicRow.category,
+    sourceLang,
+    targetLang,
+    requestedFields: {
+      question: translateQuestion,
+      answer: translateAnswer,
+    },
+    sourceQuestion: sourceQuestion || null,
+    sourceAnswer: sourceAnswer || null,
+    existingTargetContext: {
+      question: !translateQuestion && existingTargetQuestion.trim() ? existingTargetQuestion : null,
+      answer: !translateAnswer && existingTargetAnswer.trim() ? existingTargetAnswer : null,
+    },
+  });
+
+  const raw = await activeProvider.complete({
+    config,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    jsonMode: true,
+    temperature: config.temperature,
+    signal,
+  });
+
+  const outputSchema = z.object({
+    translatedQuestion: translateQuestion
+      ? z.string().trim().min(1).max(2000)
+      : z.string().max(2000).optional().default(''),
+    translatedAnswer: translateAnswer
+      ? z.string().trim().min(1).max(20000)
+      : z.string().max(20000).optional().default(''),
+  });
+
+  const parsed = parseStructuredOutput(outputSchema, raw);
+  const finalQuestion = translateQuestion ? parsed.translatedQuestion.trim() : existingTargetQuestion;
+  const finalAnswer = translateAnswer ? parsed.translatedAnswer.trim() : existingTargetAnswer;
+  const updatedFields: ('question' | 'answer')[] = [];
+  if (translateQuestion) updatedFields.push('question');
+  if (translateAnswer) updatedFields.push('answer');
+
+  let savedQuestion: InterviewQuestion | undefined;
+  if (input.save === true) {
+    const updates: Partial<typeof interviewQuestions.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (translateQuestion) {
+      if (targetLang === 'vi') updates.questionVi = finalQuestion;
+      else updates.questionEn = finalQuestion;
+    }
+    if (translateAnswer) {
+      if (targetLang === 'vi') updates.answerVi = finalAnswer;
+      else updates.answerEn = finalAnswer;
+    }
+
+    const [savedRow] = await db
+      .update(interviewQuestions)
+      .set(updates)
+      .where(eq(interviewQuestions.id, questionRow.id))
+      .returning();
+    if (savedRow) {
+      savedQuestion = serializeInterviewQuestion(savedRow);
+    }
+  }
+
+  return {
+    questionId: questionRow.id,
+    sourceLang,
+    targetLang,
+    translatedQuestion: finalQuestion,
+    translatedAnswer: finalAnswer,
+    updatedFields,
+    saved: input.save === true,
+    ...(savedQuestion ? { question: savedQuestion } : {}),
+  };
+}
+
+export async function* streamTranslateInterviewTopic(
+  db: AppDb,
+  input: AiInterviewTopicTranslateRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<AiInterviewTopicTranslateEvent, void, unknown> {
+  const config = await resolveAiConfig(db);
+  assertAiConfigured(config);
+
+  const [topicRow] = await db
+    .select({ id: interviewTopics.id })
+    .from(interviewTopics)
+    .where(eq(interviewTopics.id, input.topicId))
+    .limit(1);
+  if (!topicRow) {
+    throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
+  }
+
+  const allQuestions = await db
+    .select()
+    .from(interviewQuestions)
+    .where(eq(interviewQuestions.topicId, input.topicId))
+    .orderBy(asc(interviewQuestions.id));
+
+  const overwrite = input.overwrite === true;
+  const sourceLang = oppositeInterviewLang(input.targetLang);
+
+  const eligible = allQuestions.filter((row) => {
+    if (overwrite) {
+      const srcQ = sourceLang === 'vi' ? row.questionVi : row.questionEn;
+      const srcA = sourceLang === 'vi' ? row.answerVi : row.answerEn;
+      return Boolean(srcQ.trim() || srcA.trim());
+    }
+    return needsTranslationTo(row, input.targetLang);
+  });
+
+  const skipped = allQuestions.length - eligible.length;
+  const batch = eligible.slice(0, MAX_TOPIC_TRANSLATE_ITEMS);
+  const remaining = Math.max(0, eligible.length - batch.length);
+
+  yield {
+    type: 'start',
+    total: batch.length,
+    skipped,
+    remaining,
+  };
+
+  let translated = 0;
+  let failed = 0;
+
+  for (let i = 0; i < batch.length; i += 1) {
+    if (signal?.aborted) break;
+    const row = batch[i]!;
+    try {
+      const result = await translateInterviewQuestion(
+        db,
+        {
+          questionId: row.id,
+          targetLang: input.targetLang,
+          save: true,
+          overwrite,
+        },
+        signal,
+      );
+      if (result.question) {
+        translated += 1;
+        yield {
+          type: 'progress',
+          index: i + 1,
+          total: batch.length,
+          question: result.question,
+        };
+      }
+    } catch (error) {
+      if (signal?.aborted) break;
+      if (isFatalBatchTranslationError(error)) {
+        throw error;
+      }
+      failed += 1;
+      yield {
+        type: 'item_error',
+        index: i + 1,
+        total: batch.length,
+        questionId: row.id,
+        message: error instanceof Error ? error.message : 'Không thể dịch câu hỏi.',
+      };
+    }
+  }
+
+  if (!signal?.aborted) {
+    yield {
+      type: 'done',
+      translated,
+      failed,
+      skipped,
+      remaining,
+    };
+  }
+}
+
+export async function translateInterviewTopic(
+  db: AppDb,
+  input: AiInterviewTopicTranslateRequest,
+  signal?: AbortSignal,
+): Promise<AiInterviewTopicTranslateResponse> {
+  let translated = 0;
+  let failed = 0;
+  let skipped = 0;
+  let remaining = 0;
+  const questions: InterviewQuestion[] = [];
+  const errors: { questionId: number; message: string }[] = [];
+
+  for await (const event of streamTranslateInterviewTopic(db, input, signal)) {
+    if (event.type === 'start') {
+      skipped = event.skipped;
+      remaining = event.remaining;
+    } else if (event.type === 'progress') {
+      questions.push(event.question);
+    } else if (event.type === 'item_error') {
+      errors.push({ questionId: event.questionId, message: event.message });
+    } else if (event.type === 'done') {
+      translated = event.translated;
+      failed = event.failed;
+      skipped = event.skipped;
+      remaining = event.remaining;
+    }
+  }
+
+  return {
+    topicId: input.topicId,
+    targetLang: input.targetLang,
+    translated,
+    failed,
+    skipped,
+    remaining,
+    questions,
+    errors,
   };
 }
 

@@ -9,6 +9,8 @@ import { setAiProviderForTests } from './services/ai';
 import type { AppDb } from './db/client';
 import type {
   AiInterviewReviewResponse,
+  AiInterviewTopicTranslateResponse,
+  AiInterviewTranslateResponse,
   AiSettings,
   AiStatus,
   AiStudyPlanResponse,
@@ -21,6 +23,7 @@ import type {
   ExportPayload,
   ImportPreviewResult,
   ImportResult,
+  InterviewQuestion,
   InterviewResponse,
   JobsResponse,
   NotesResponse,
@@ -916,5 +919,166 @@ describe('ai integration', () => {
     expect(mergedSecondRun.imported.learningNotes).toBe(0);
 
     await request(app).post('/api/import?mode=invalid').send(newBackup).expect(400);
+  });
+
+  it('supports bilingual interview CRUD, search, legacy v1 import, and AI translation endpoints', async () => {
+    const previousKey = process.env.AI_API_KEY;
+    process.env.AI_API_KEY = 'test-key-bilingual';
+    resetAiRateLimitForTests();
+
+    const topicRes = await request(app)
+      .post('/api/interview/topics')
+      .send({ name: 'Bilingual API Topic', category: 'Frontend', status: 'reviewing' })
+      .expect(201);
+    const topicId = topicRes.body.id as number;
+
+    setAiProviderForTests({
+      async complete({ messages }) {
+        const userMsg = JSON.parse(messages.find((m) => m.role === 'user')!.content) as {
+          sourceQuestion: string | null;
+          sourceAnswer: string | null;
+          targetLang: 'vi' | 'en';
+          requestedFields?: { question: boolean; answer: boolean };
+        };
+        const prefix = userMsg.targetLang === 'en' ? 'EN:' : 'VI:';
+        return JSON.stringify({
+          translatedQuestion: userMsg.requestedFields?.question
+            ? `${prefix} ${userMsg.sourceQuestion ?? ''}`.trim()
+            : '',
+          translatedAnswer: userMsg.requestedFields?.answer
+            ? `${prefix} ${userMsg.sourceAnswer ?? ''}`.trim()
+            : '',
+        });
+      },
+      async *stream() {
+        yield '';
+      },
+    });
+
+    try {
+      // Create bilingual question explicitly
+      const createdBi = (
+        await request(app)
+          .post(`/api/interview/topics/${topicId}/questions`)
+          .send({
+            questionVi: 'Giải thích Virtual DOM?',
+            questionEn: '',
+            answerVi: 'Virtual DOM là bản sao nhẹ của DOM thật.',
+            answerEn: '',
+          })
+          .expect(201)
+      ).body as InterviewQuestion;
+      expect(createdBi.questionVi).toBe('Giải thích Virtual DOM?');
+      expect(createdBi.questionEn).toBe('');
+
+      // Create via legacy single-lang field (English auto-detected)
+      const createdEn = (
+        await request(app)
+          .post(`/api/interview/topics/${topicId}/questions`)
+          .send({
+            question: 'What is Hydration?',
+            answer: 'Hydration attaches event listeners to SSR HTML.',
+          })
+          .expect(201)
+      ).body as InterviewQuestion;
+      expect(createdEn.questionEn).toBe('What is Hydration?');
+      expect(createdEn.questionVi).toBe('');
+
+      // Clearing both questionVi and questionEn is rejected with 422
+      await request(app)
+        .patch(`/api/interview/questions/${createdBi.id}`)
+        .send({ questionVi: '   ', questionEn: '' })
+        .expect(422);
+
+      // Single translate VI -> EN with save=true
+      const translated = (
+        await request(app)
+          .post('/api/ai/interview-translate')
+          .send({ questionId: createdBi.id, targetLang: 'en', save: true })
+          .expect(200)
+      ).body as AiInterviewTranslateResponse;
+      expect(translated.saved).toBe(true);
+      expect(translated.question?.questionEn).toBe('EN: Giải thích Virtual DOM?');
+      expect(translated.question?.answerEn).toBe('EN: Virtual DOM là bản sao nhẹ của DOM thật.');
+
+      // Search finds both VI and EN terms
+      const searchEn = (
+        await request(app).get('/api/search?q=Hydration').expect(200)
+      ).body as SearchResponse;
+      expect(searchEn.interviewQuestions.some((item) => item.id === createdEn.id)).toBe(true);
+
+      // Topic batch translate via SSE (translates createdEn -> VI, skips createdBi which already has VI)
+      const sseRes = await request(app)
+        .post('/api/ai/interview-translate-topic')
+        .set('Accept', 'text/event-stream')
+        .send({ topicId, targetLang: 'vi', stream: true })
+        .expect(200);
+      expect(sseRes.headers['content-type']).toContain('text/event-stream');
+      expect(sseRes.text).toContain('"type":"start","total":1,"skipped":1');
+      expect(sseRes.text).toContain('"type":"progress","index":1,"total":1');
+      expect(sseRes.text).toContain('"type":"done","translated":1,"failed":0,"skipped":1');
+
+      // Non-streaming JSON mode when nothing left to translate
+      const jsonBatch = (
+        await request(app)
+          .post('/api/ai/interview-translate-topic')
+          .send({ topicId, targetLang: 'vi', stream: false })
+          .expect(200)
+      ).body as AiInterviewTopicTranslateResponse;
+      expect(jsonBatch.translated).toBe(0);
+      expect(jsonBatch.skipped).toBe(2);
+
+      // Backward-compatible legacy v1 backup import (merge mode)
+      const exported = (await request(app).get('/api/export').expect(200)).body as ExportPayload;
+      const legacyImportPayload = {
+        ...exported,
+        data: {
+          ...exported.data,
+          interviewTopics: [
+            {
+              id: 8888,
+              name: 'Legacy Backup Topic',
+              category: 'Backend',
+              status: 'reviewing',
+              lastReviewedAt: null,
+              notes: '',
+              sortOrder: 99,
+              isSeeded: false,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              questions: [
+                {
+                  id: 88881,
+                  topicId: 8888,
+                  question: 'What is ACID in PostgreSQL?',
+                  answer: 'Atomicity, Consistency, Isolation, Durability.',
+                  confidenceLevel: 4,
+                  lastReviewedAt: null,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ],
+            },
+          ],
+        },
+      };
+
+      await request(app).post('/api/import?mode=merge').send(legacyImportPayload).expect(200);
+      const afterImport = (await request(app).get('/api/interview').expect(200))
+        .body as InterviewResponse;
+      const importedTopic = afterImport.topics.find((t) => t.name === 'Legacy Backup Topic');
+      expect(importedTopic).toBeTruthy();
+      expect(importedTopic?.questions[0]?.questionEn).toBe('What is ACID in PostgreSQL?');
+      expect(importedTopic?.questions[0]?.questionVi).toBe('');
+
+      if (importedTopic) {
+        await request(app).delete(`/api/interview/topics/${importedTopic.id}`).expect(204);
+      }
+    } finally {
+      await request(app).delete(`/api/interview/topics/${topicId}`).expect(204);
+      setAiProviderForTests(null);
+      if (previousKey === undefined) delete process.env.AI_API_KEY;
+      else process.env.AI_API_KEY = previousKey;
+    }
   });
 });

@@ -1,66 +1,81 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
 import InterviewPracticeMode from './InterviewPracticeMode.vue';
 import { i18n } from '../i18n';
 import type { InterviewTopic } from '@shared/types';
 
-const updateQuestionMock = vi.fn().mockResolvedValue({
-  id: 10,
-  topicId: 1,
-  question: 'What is a closure?',
-  answer: 'A function bundled with its lexical scope.',
-  confidenceLevel: 4,
-  lastReviewedAt: '2026-11-25T10:00:00.000Z',
-  createdAt: '2026-11-25T09:00:00.000Z',
-  updatedAt: '2026-11-25T10:00:00.000Z',
-});
+const updateQuestionMock = vi.fn();
+const aiInterviewTranslateMock = vi.fn();
+const aiInterviewReviewMock = vi.fn();
 
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {},
   api: {
     updateQuestion: (...args: unknown[]) => updateQuestionMock(...args),
-    aiInterviewReview: vi.fn(),
+    aiInterviewReview: (...args: unknown[]) => aiInterviewReviewMock(...args),
+    aiInterviewTranslate: (...args: unknown[]) => aiInterviewTranslateMock(...args),
   },
 }));
 
-const sampleTopics: InterviewTopic[] = [
-  {
-    id: 1,
-    name: 'JavaScript Core',
-    category: 'Frontend',
-    status: 'reviewing',
-    lastReviewedAt: null,
-    notes: '',
-    sortOrder: 0,
-    isSeeded: true,
-    createdAt: '2026-11-25T09:00:00.000Z',
-    updatedAt: '2026-11-25T09:00:00.000Z',
-    questions: [
-      {
-        id: 10,
-        topicId: 1,
-        question: 'What is a closure?',
-        answer: 'A function bundled with its lexical scope.',
-        confidenceLevel: null,
-        lastReviewedAt: null,
-        createdAt: '2026-11-25T09:00:00.000Z',
-        updatedAt: '2026-11-25T09:00:00.000Z',
-      },
-    ],
-  },
-];
+function makeTopics(): InterviewTopic[] {
+  return [
+    {
+      id: 1,
+      name: 'JavaScript Core',
+      category: 'Frontend',
+      status: 'reviewing',
+      lastReviewedAt: null,
+      notes: '',
+      sortOrder: 0,
+      isSeeded: true,
+      createdAt: '2026-11-25T09:00:00.000Z',
+      updatedAt: '2026-11-25T09:00:00.000Z',
+      questions: [
+        {
+          id: 10,
+          topicId: 1,
+          question: 'Closure là gì?',
+          answer: 'Closure ghi nhớ lexical scope.',
+          questionVi: 'Closure là gì?',
+          questionEn: 'What is a closure?',
+          answerVi: 'Closure ghi nhớ lexical scope.',
+          answerEn: 'A function bundled with its lexical scope.',
+          confidenceLevel: null,
+          lastReviewedAt: null,
+          createdAt: '2026-11-25T09:00:00.000Z',
+          updatedAt: '2026-11-25T09:00:00.000Z',
+        },
+      ],
+    },
+  ];
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  updateQuestionMock.mockReset();
+  aiInterviewTranslateMock.mockReset();
+  aiInterviewReviewMock.mockReset();
+});
 
 describe('InterviewPracticeMode', () => {
-  it('hides answer until flipped and saves confidence rating', async () => {
-    const wrapper = mount(InterviewPracticeMode, {
-      global: {
-        plugins: [i18n],
-      },
-      props: {
-        topics: sampleTopics,
-      },
+  it('hides answer until flipped, switches VI/EN, and saves confidence rating', async () => {
+    const topics = makeTopics();
+    updateQuestionMock.mockResolvedValue({
+      ...topics[0]!.questions[0]!,
+      confidenceLevel: 4,
+      lastReviewedAt: '2026-11-25T10:00:00.000Z',
     });
+
+    const wrapper = mount(InterviewPracticeMode, {
+      global: { plugins: [i18n] },
+      props: { topics },
+    });
+
+    // Switch explicitly to English mode
+    const enBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'English');
+    expect(enBtn).toBeTruthy();
+    await enBtn!.trigger('click');
 
     expect(wrapper.text()).toContain('What is a closure?');
     expect(wrapper.text()).not.toContain('A function bundled with its lexical scope.');
@@ -73,13 +88,67 @@ describe('InterviewPracticeMode', () => {
 
     expect(wrapper.text()).toContain('A function bundled with its lexical scope.');
 
+    // Type draft and check overwrite checkbox -> saves strictly to answerEn
+    await wrapper.find('#practice-draft').setValue('My refined English answer.');
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+
     const rate4Btn = wrapper.findAll('button').find((b) => b.text().includes('(14d)'));
     expect(rate4Btn).toBeTruthy();
     await rate4Btn!.trigger('click');
 
     expect(updateQuestionMock).toHaveBeenCalledWith(
       10,
-      expect.objectContaining({ confidenceLevel: 4 }),
+      expect.objectContaining({
+        confidenceLevel: 4,
+        answerEn: 'My refined English answer.',
+      }),
     );
+    expect(updateQuestionMock.mock.calls[0]![1]).not.toHaveProperty('answerVi');
+  });
+
+  it('shows fallback notice and supports quick-translate without overwriting existing fields', async () => {
+    const topics = makeTopics();
+    topics[0]!.questions[0]!.questionEn = '';
+    topics[0]!.questions[0]!.answerEn = '';
+
+    aiInterviewTranslateMock.mockResolvedValue({
+      questionId: 10,
+      sourceLang: 'vi',
+      targetLang: 'en',
+      translatedQuestion: 'What is a closure?',
+      translatedAnswer: 'A closure captures its lexical scope.',
+      updatedFields: ['question', 'answer'],
+      saved: true,
+      question: {
+        ...topics[0]!.questions[0]!,
+        questionEn: 'What is a closure?',
+        answerEn: 'A closure captures its lexical scope.',
+      },
+    });
+
+    const wrapper = mount(InterviewPracticeMode, {
+      global: { plugins: [i18n] },
+      props: { topics },
+    });
+
+    const enBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'English');
+    await enBtn!.trigger('click');
+
+    // Shows VI fallback question + quick translate button
+    expect(wrapper.text()).toContain('Closure là gì?');
+    const quickBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Dịch nhanh') || b.text().includes('Quick translate'));
+    expect(quickBtn).toBeTruthy();
+    await quickBtn!.trigger('click');
+    await flushPromises();
+
+    expect(aiInterviewTranslateMock).toHaveBeenCalledWith({
+      questionId: 10,
+      targetLang: 'en',
+      save: true,
+      overwrite: false,
+    });
+    expect(wrapper.text()).toContain('What is a closure?');
   });
 });

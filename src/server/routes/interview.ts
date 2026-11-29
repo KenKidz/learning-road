@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { asc, eq } from 'drizzle-orm';
+import { detectInterviewLang, splitSingleLangFields } from '../../shared/interview-lang';
 import type { AppDb } from '../db/client';
 import { interviewChecklist, interviewQuestions, interviewTopics } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
@@ -132,12 +133,35 @@ export function interviewRouter(db: AppDb): Router {
       const topicId = idParam(req.params.id);
       await assertTopicExists(db, topicId);
       const input = parseInput(interviewQuestionCreateSchema, req.body);
+
+      const hasExplicitBilingualQuestion =
+        input.questionVi !== undefined || input.questionEn !== undefined;
+      const baseFields = hasExplicitBilingualQuestion
+        ? {
+            questionVi: input.questionVi ?? '',
+            questionEn: input.questionEn ?? '',
+            answerVi: input.answerVi ?? '',
+            answerEn: input.answerEn ?? '',
+          }
+        : splitSingleLangFields(input.question ?? '', input.answer ?? '', input.lang);
+
+      const questionVi = input.questionVi !== undefined ? input.questionVi : baseFields.questionVi;
+      const questionEn = input.questionEn !== undefined ? input.questionEn : baseFields.questionEn;
+      const answerVi = input.answerVi !== undefined ? input.answerVi : baseFields.answerVi;
+      const answerEn = input.answerEn !== undefined ? input.answerEn : baseFields.answerEn;
+
+      if (!questionVi.trim() && !questionEn.trim()) {
+        throw new AppError(422, 'VALIDATION_ERROR', 'Cần có ít nhất một phiên bản câu hỏi (VI hoặc EN).');
+      }
+
       const [row] = await db
         .insert(interviewQuestions)
         .values({
           topicId,
-          question: input.question,
-          answer: input.answer ?? '',
+          questionVi,
+          questionEn,
+          answerVi,
+          answerEn,
           confidenceLevel: input.confidenceLevel,
           lastReviewedAt: toDate(input.lastReviewedAt),
         })
@@ -152,9 +176,70 @@ export function interviewRouter(db: AppDb): Router {
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
       const input = parseInput(interviewQuestionUpdateSchema, req.body);
-      const updates: Partial<typeof interviewQuestions.$inferInsert> = { updatedAt: new Date() };
-      if (input.question !== undefined) updates.question = input.question;
-      if (input.answer !== undefined) updates.answer = input.answer;
+
+      const [existing] = await db
+        .select()
+        .from(interviewQuestions)
+        .where(eq(interviewQuestions.id, id))
+        .limit(1);
+      if (!existing) throw AppError.notFound('Không tìm thấy câu hỏi.');
+
+      let nextQuestionVi = input.questionVi !== undefined ? input.questionVi : existing.questionVi;
+      let nextQuestionEn = input.questionEn !== undefined ? input.questionEn : existing.questionEn;
+      let nextAnswerVi = input.answerVi !== undefined ? input.answerVi : existing.answerVi;
+      let nextAnswerEn = input.answerEn !== undefined ? input.answerEn : existing.answerEn;
+
+      if (
+        input.question !== undefined &&
+        input.questionVi === undefined &&
+        input.questionEn === undefined
+      ) {
+        const targetLang =
+          input.lang ??
+          (existing.questionVi.trim()
+            ? 'vi'
+            : existing.questionEn.trim()
+              ? 'en'
+              : detectInterviewLang(input.question, input.answer ?? ''));
+        if (targetLang === 'vi') nextQuestionVi = input.question;
+        else nextQuestionEn = input.question;
+      }
+
+      if (
+        input.answer !== undefined &&
+        input.answerVi === undefined &&
+        input.answerEn === undefined
+      ) {
+        const targetLang =
+          input.lang ??
+          (existing.answerVi.trim()
+            ? 'vi'
+            : existing.answerEn.trim()
+              ? 'en'
+              : existing.questionVi.trim()
+                ? 'vi'
+                : existing.questionEn.trim()
+                  ? 'en'
+                  : detectInterviewLang('', input.answer));
+        if (targetLang === 'vi') nextAnswerVi = input.answer;
+        else nextAnswerEn = input.answer;
+      }
+
+      if (!nextQuestionVi.trim() && !nextQuestionEn.trim()) {
+        throw new AppError(
+          422,
+          'VALIDATION_ERROR',
+          'Cần có ít nhất một phiên bản câu hỏi (VI hoặc EN).',
+        );
+      }
+
+      const updates: Partial<typeof interviewQuestions.$inferInsert> = {
+        questionVi: nextQuestionVi,
+        questionEn: nextQuestionEn,
+        answerVi: nextAnswerVi,
+        answerEn: nextAnswerEn,
+        updatedAt: new Date(),
+      };
       if (input.confidenceLevel !== undefined) updates.confidenceLevel = input.confidenceLevel;
       if (input.lastReviewedAt !== undefined) updates.lastReviewedAt = toDate(input.lastReviewedAt);
 

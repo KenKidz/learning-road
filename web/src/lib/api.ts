@@ -2,6 +2,10 @@ import type {
   AiCustomHeader,
   AiInterviewReviewRequest,
   AiInterviewReviewResponse,
+  AiInterviewTopicTranslateEvent,
+  AiInterviewTopicTranslateRequest,
+  AiInterviewTranslateRequest,
+  AiInterviewTranslateResponse,
   AiSettings,
   AiSettingsUpdateRequest,
   AiStatus,
@@ -215,6 +219,8 @@ export const api = {
       locale: currentLocale(),
       ...body,
     }),
+  aiInterviewTranslate: (body: AiInterviewTranslateRequest) =>
+    post<AiInterviewTranslateResponse>('/ai/interview-translate', body),
   aiStudyPlan: (body: AiStudyPlanRequest) =>
     post<AiStudyPlanResponse>('/ai/study-plan', {
       locale: currentLocale(),
@@ -326,6 +332,93 @@ export async function streamAiWeeklyCoaching(
   }
 }
 
+export async function streamAiInterviewTopicTranslate(
+  body: Omit<AiInterviewTopicTranslateRequest, 'stream'>,
+  handlers: {
+    onEvent: (event: AiInterviewTopicTranslateEvent) => void;
+    signal?: AbortSignal;
+  },
+): Promise<void> {
+  const response = await fetch('/api/ai/interview-translate-topic', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      ...body,
+      stream: true,
+    }),
+    signal: handlers.signal,
+  });
+
+  if (response.status === 401) {
+    window.dispatchEvent(new CustomEvent('lr:unauthorized'));
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    let payload: { error?: { code?: string; message?: string; details?: unknown } } | null = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text) as { error?: { code?: string; message?: string; details?: unknown } };
+      } catch {
+        payload = null;
+      }
+    }
+    const code = payload?.error?.code ?? 'REQUEST_FAILED';
+    throw new ApiError(
+      response.status,
+      code,
+      localizedApiMessage(code, payload?.error?.message ?? `Request failed (${response.status}).`),
+      payload?.error?.details,
+    );
+  }
+
+  if (!response.body) {
+    throw new ApiError(
+      502,
+      'AI_INVALID_OUTPUT',
+      localizedApiMessage('AI_INVALID_OUTPUT', 'Stream unavailable.'),
+    );
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const raw = trimmed.slice(5).trim();
+        if (!raw) continue;
+        const event = JSON.parse(raw) as AiInterviewTopicTranslateEvent;
+        if (event.type === 'error') {
+          const code = event.code || 'AI_PROVIDER_ERROR';
+          throw new ApiError(
+            502,
+            code,
+            localizedApiMessage(code, event.message || translate('apiErrors.generic')),
+          );
+        }
+        handlers.onEvent(event);
+        if (event.type === 'done') return;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function downloadExport(): Promise<void> {
   const response = await fetch('/api/export', { credentials: 'same-origin' });
   if (!response.ok) {
@@ -345,6 +438,8 @@ export async function downloadExport(): Promise<void> {
 export type {
   AiCustomHeader,
   AiInterviewReviewResponse,
+  AiInterviewTopicTranslateEvent,
+  AiInterviewTranslateResponse,
   AiSettings,
   AiSettingsUpdateRequest,
   AiStatus,

@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import { splitSingleLangFields } from '../../shared/interview-lang';
 import type { AppDb } from './client';
 import {
   appMeta,
@@ -19,7 +20,7 @@ import {
   seedProject,
 } from './seed-data';
 
-export const SEED_VERSION = '4';
+export const SEED_VERSION = '5';
 const SEED_KEY = 'seed_version';
 
 export interface SeedResult {
@@ -237,7 +238,11 @@ async function upsertSeedInterviews(tx: Tx): Promise<void> {
       .where(eq(interviewQuestions.topicId, topicId));
 
     const hasUserAnswers = currentQuestions.some(
-      (q) => q.answer.trim().length > 0 || q.confidenceLevel !== null || q.lastReviewedAt !== null,
+      (q) =>
+        q.answerVi.trim().length > 0 ||
+        q.answerEn.trim().length > 0 ||
+        q.confidenceLevel !== null ||
+        q.lastReviewedAt !== null,
     );
 
     if (currentQuestions.length === 0 || !hasUserAnswers) {
@@ -245,20 +250,24 @@ async function upsertSeedInterviews(tx: Tx): Promise<void> {
         await tx.delete(interviewQuestions).where(eq(interviewQuestions.topicId, topicId));
       }
       for (const item of topic.questions) {
+        const fields = splitSingleLangFields(item.question, item.answer);
         await tx.insert(interviewQuestions).values({
           topicId,
-          question: item.question,
-          answer: item.answer,
+          ...fields,
         });
       }
     } else {
-      const existingQuestions = new Set(currentQuestions.map((q) => q.question));
+      const existingQuestions = new Set<string>();
+      for (const q of currentQuestions) {
+        if (q.questionVi.trim()) existingQuestions.add(q.questionVi);
+        if (q.questionEn.trim()) existingQuestions.add(q.questionEn);
+      }
       for (const item of topic.questions) {
         if (!existingQuestions.has(item.question)) {
+          const fields = splitSingleLangFields(item.question, item.answer);
           await tx.insert(interviewQuestions).values({
             topicId,
-            question: item.question,
-            answer: item.answer,
+            ...fields,
           });
         }
       }

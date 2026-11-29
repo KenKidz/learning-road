@@ -168,11 +168,17 @@ export function serializeProject(row: ProjectRow, features: ProjectFeatureRow[])
 }
 
 export function serializeInterviewQuestion(row: InterviewQuestionRow): InterviewQuestion {
+  const question = row.questionVi.trim() ? row.questionVi : row.questionEn;
+  const answer = row.answerVi.trim() ? row.answerVi : row.answerEn;
   return {
     id: row.id,
     topicId: row.topicId,
-    question: row.question,
-    answer: row.answer,
+    question,
+    answer,
+    questionVi: row.questionVi,
+    questionEn: row.questionEn,
+    answerVi: row.answerVi,
+    answerEn: row.answerEn,
     confidenceLevel: row.confidenceLevel,
     lastReviewedAt: iso(row.lastReviewedAt),
     createdAt: iso(row.createdAt) ?? new Date().toISOString(),
