@@ -23,6 +23,7 @@ import { formatDateTime } from '../lib/format';
 import { useToast } from '../composables/useToast';
 import EmptyState from './EmptyState.vue';
 import ProgressBar from './ProgressBar.vue';
+import MarkdownView from './MarkdownView.vue';
 import Icon from './Icon.vue';
 
 type PracticeScope = 'due' | 'weak' | 'all';
@@ -520,9 +521,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
           </button>
         </div>
 
-        <p v-if="activeSavedAnswer.trim()" class="mt-8" style="white-space: pre-line">
-          {{ activeSavedAnswer }}
-        </p>
+        <div v-if="activeSavedAnswer.trim()" class="mt-8">
+          <MarkdownView :content="activeSavedAnswer" />
+        </div>
         <div v-else class="practice-lang-notice mt-8">
           <span class="muted">
             {{ $t('practice.missingAnswerNotice', { target: practiceLang.toUpperCase() }) }}
@@ -546,7 +547,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 
         <div v-if="showOtherLangAnswer && otherSavedAnswer.trim()" class="practice-alt-answer">
           <div class="field-label">{{ otherLang.toUpperCase() }}</div>
-          <p class="text-soft mt-4" style="white-space: pre-line">{{ otherSavedAnswer }}</p>
+          <div class="mt-4">
+            <MarkdownView :content="otherSavedAnswer" />
+          </div>
         </div>
 
         <label v-if="draftAnswer.trim()" class="check-item mt-12" style="border: 0; padding: 4px 0">
@@ -584,7 +587,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
               {{ $t('ai.interviewApplyAnswer') }}
             </button>
           </div>
-          <p class="text-soft mt-8" style="white-space: pre-line">{{ aiReview.improvedAnswer }}</p>
+          <div class="mt-8">
+            <MarkdownView :content="aiReview.improvedAnswer" />
+          </div>
         </div>
       </div>
 

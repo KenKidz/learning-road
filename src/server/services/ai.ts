@@ -398,7 +398,7 @@ export async function reviewInterviewAnswer(
     `  "summary": string (concise 1-2 sentence evaluation),`,
     `  "strengths": string[] (up to 4 bullet points of what the candidate answered well; empty array if the answer is blank),`,
     `  "missingPoints": string[] (up to 4 key technical concepts, edge cases, or real-world examples missing from the answer),`,
-    `  "improvedAnswer": string (a crisp, interview-ready model answer in ${targetAnswerLangName} structured with concept, mechanism, and practical example),`,
+    `  "improvedAnswer": string (a crisp, interview-ready model answer in ${targetAnswerLangName} structured with concept, mechanism, and practical example; format any code snippets with Markdown fenced code blocks like \`\`\`js),`,
     `  "followUpQuestions": string[] (2-3 realistic follow-up questions in ${targetAnswerLangName} an interviewer would ask next, avoiding duplicates of existing questions)`,
     `}`,
   ].join('\n');
@@ -516,12 +516,13 @@ export async function translateInterviewQuestion(
       ? [
           'Target style (VI -> EN): Write natural, concise, interview-ready spoken English suitable for answering a technical interviewer clearly in 45-90 seconds.',
           'Preserve bullet points, numbered steps, code identifiers, APIs, and technical depth from the source without inventing facts not present in the source.',
+          'Preserve Markdown formatting, inline backticks, and fenced code blocks (```lang ... ```) verbatim — keep code syntax intact and only translate prose or code comments when appropriate.',
           'If the source answer contains trailing study notes after a "---" divider (e.g. "Ghi chú:" / "Lưu ý:"), translate them concisely or keep the core answer clean.',
         ]
       : [
           'Target style (EN -> VI): Write natural Vietnamese as spoken by Vietnamese software engineers in technical interviews.',
           'KEEP standard English technical terminology, APIs, and code identifiers untranslated (e.g., Closure, Event Loop, Microtask Queue, Hydration Mismatch, SSR, Debounce, Stale Closure, AbortController, Promise.all) instead of awkward literal Vietnamese translations.',
-          'Preserve bullet structure, numbered steps, and technical accuracy. If the English source ends with a Vietnamese study note after "---", keep it cleanly without duplication.',
+          'Preserve bullet structure, numbered steps, Markdown formatting, inline backticks, and fenced code blocks (```lang ... ```) intact. If the English source ends with a Vietnamese study note after "---", keep it cleanly without duplication.',
         ];
 
   const fieldInstructions: string[] = [];

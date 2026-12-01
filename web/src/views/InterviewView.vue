@@ -24,6 +24,7 @@ import { currentLocale } from '../i18n';
 import { api, ApiError, streamAiInterviewTopicTranslate } from '../lib/api';
 import { formatDate, formatDateTime } from '../lib/format';
 import { interviewStatusLabels } from '../lib/labels';
+import { stripMarkdownPreview } from '../lib/markdown';
 import { useToast } from '../composables/useToast';
 import { confirmAction } from '../composables/useConfirm';
 import { useUnsavedGuard } from '../composables/useUnsavedGuard';
@@ -33,6 +34,7 @@ import EmptyState from '../components/EmptyState.vue';
 import BaseModal from '../components/BaseModal.vue';
 import ProgressBar from '../components/ProgressBar.vue';
 import InterviewPracticeMode from '../components/InterviewPracticeMode.vue';
+import MarkdownView from '../components/MarkdownView.vue';
 import Icon from '../components/Icon.vue';
 
 type CardLangMode = 'vi' | 'en' | 'both';
@@ -105,6 +107,7 @@ const statusFilter = ref<'all' | InterviewStatus>('all');
 const expandedTopicIds = ref<Set<number>>(new Set());
 const expandedNoteTopicIds = ref<Set<number>>(new Set());
 const collapsedQuestionIds = ref<Set<number>>(new Set());
+const editingQuestionIds = ref<Set<number>>(new Set());
 const savedQuestionSnapshots = reactive<Record<number, QuestionSnapshot>>({});
 
 watch(globalLangMode, (mode) => {
@@ -309,6 +312,109 @@ function toggleQuestionCollapse(questionId: number) {
   collapsedQuestionIds.value = next;
 }
 
+function isQuestionEditing(questionId: number): boolean {
+  return editingQuestionIds.value.has(questionId);
+}
+
+async function startEditingQuestion(question: InterviewQuestion, focusLang?: InterviewLang) {
+  const next = new Set(editingQuestionIds.value);
+  next.add(question.id);
+  editingQuestionIds.value = next;
+  await nextTick();
+  await resizeQuestionTextareas(question.id);
+  const lang = focusLang ?? (getCardMode(question) === 'en' ? 'en' : 'vi');
+  const el = document.getElementById(`answer-${question.id}-${lang}`) as HTMLTextAreaElement | null;
+  if (el) {
+    el.focus({ preventScroll: true });
+  }
+}
+
+function stopEditingQuestion(questionId: number) {
+  if (!editingQuestionIds.value.has(questionId)) return;
+  const next = new Set(editingQuestionIds.value);
+  next.delete(questionId);
+  editingQuestionIds.value = next;
+}
+
+function toggleQuestionEdit(question: InterviewQuestion) {
+  if (isQuestionEditing(question.id)) {
+    stopEditingQuestion(question.id);
+  } else {
+    void startEditingQuestion(question);
+  }
+}
+
+function cancelEditingQuestion(question: InterviewQuestion) {
+  const snap = savedQuestionSnapshots[question.id];
+  if (snap) {
+    question.questionVi = snap.questionVi;
+    question.questionEn = snap.questionEn;
+    question.answerVi = snap.answerVi;
+    question.answerEn = snap.answerEn;
+    question.confidenceLevel = snap.confidenceLevel;
+  }
+  stopEditingQuestion(question.id);
+}
+
+async function insertMarkdownSnippet(
+  question: InterviewQuestion,
+  lang: InterviewLang,
+  before: string,
+  after = '',
+  placeholder = '',
+) {
+  const field = lang === 'en' ? 'answerEn' : 'answerVi';
+  const current = question[field];
+  const el = document.getElementById(`answer-${question.id}-${lang}`) as HTMLTextAreaElement | null;
+
+  if (!el) {
+    question[field] = `${current}${before}${placeholder}${after}`;
+    return;
+  }
+
+  const start = el.selectionStart ?? current.length;
+  const end = el.selectionEnd ?? start;
+  const selected = current.slice(start, end) || placeholder;
+  question[field] = current.slice(0, start) + before + selected + after + current.slice(end);
+
+  await nextTick();
+  el.focus();
+  const selStart = start + before.length;
+  const selEnd = selStart + selected.length;
+  el.setSelectionRange(selStart, selEnd);
+  resizeTextarea(el);
+}
+
+async function onAnswerKeydown(
+  event: KeyboardEvent,
+  question: InterviewQuestion,
+  lang: InterviewLang,
+) {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void saveQuestion(question);
+    return;
+  }
+  if (event.key === 'Escape' && !isQuestionDirty(question)) {
+    event.preventDefault();
+    stopEditingQuestion(question.id);
+    return;
+  }
+  if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    const el = event.target as HTMLTextAreaElement | null;
+    const field = lang === 'en' ? 'answerEn' : 'answerVi';
+    const current = question[field];
+    if (!el) return;
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? start;
+    question[field] = `${current.slice(0, start)}  ${current.slice(end)}`;
+    await nextTick();
+    el.setSelectionRange(start + 2, start + 2);
+    resizeTextarea(el);
+  }
+}
+
 function ratedQuestionCount(topic: InterviewTopic): number {
   return topic.questions.filter((q) => q.confidenceLevel !== null && q.confidenceLevel > 0).length;
 }
@@ -383,7 +489,7 @@ function collapsedPreviewText(question: InterviewQuestion): string {
   const displayLang = getDisplayLang(question);
   const info = getAnswerByLang(question, displayLang);
   if (!info.text.trim()) return t('interview.noAnswerYet');
-  return info.text;
+  return stripMarkdownPreview(info.text) || t('interview.noAnswerYet');
 }
 
 function getSingleTranslateAction(question: InterviewQuestion): {
@@ -585,6 +691,7 @@ async function removeTopic(topic: InterviewTopic) {
       delete aiTranslatePreviews[q.id];
       delete perCardLangMode[q.id];
       delete perCardReviewLang[q.id];
+      stopEditingQuestion(q.id);
     }
     topics.value = topics.value.filter((item) => item.id !== topic.id);
     toast.success(t('interview.topicDeleted'));
@@ -652,6 +759,7 @@ async function saveQuestion(question: InterviewQuestion) {
     question.lastReviewedAt = updated.lastReviewedAt;
     question.updatedAt = updated.updatedAt;
     savedQuestionSnapshots[question.id] = makeSnapshot(updated);
+    stopEditingQuestion(question.id);
     toast.success(t('interview.answerSaved'));
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -690,12 +798,11 @@ async function addQuestion(topic: InterviewTopic) {
     }
 
     toast.success(t('interview.questionAdded'));
-    await nextTick();
+    await startEditingQuestion(created, detectedLang);
     const textarea = document.getElementById(
       `answer-${created.id}-${detectedLang}`,
     ) as HTMLTextAreaElement | null;
     if (textarea) {
-      textarea.focus({ preventScroll: true });
       textarea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   } catch (err) {
@@ -721,6 +828,7 @@ async function removeQuestion(topic: InterviewTopic, question: InterviewQuestion
     delete aiTranslatePreviews[question.id];
     delete perCardLangMode[question.id];
     delete perCardReviewLang[question.id];
+    stopEditingQuestion(question.id);
     toast.success(t('interview.questionDeleted'));
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : t('errors.unexpected'));
@@ -1499,74 +1607,184 @@ onBeforeUnmount(() => {
                     </button>
                   </div>
 
-                  <button
-                    v-if="getCardMode(question) !== 'both'"
-                    type="button"
-                    class="btn btn-sm"
-                    :disabled="
-                      !getSingleTranslateAction(question).canTranslate ||
-                      aiTranslatingId === question.id ||
-                      topicBatch !== null
-                    "
-                    @click="translateQuestion(question, getSingleTranslateAction(question).targetLang)"
-                  >
-                    <span v-if="aiTranslatingId === question.id" class="spinner" />
-                    <Icon v-else name="languages" :size="14" />
-                    {{
-                      aiTranslatingId === question.id
-                        ? $t('ai.translating')
-                        : getSingleTranslateAction(question).label
-                    }}
-                  </button>
+                  <div class="question-toolbar-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      :aria-pressed="isQuestionEditing(question.id)"
+                      :aria-label="$t('interview.editModeAria')"
+                      @click="toggleQuestionEdit(question)"
+                    >
+                      <Icon :name="isQuestionEditing(question.id) ? 'eye' : 'edit'" :size="13" />
+                      {{ isQuestionEditing(question.id) ? $t('interview.previewAnswer') : $t('interview.editAnswer') }}
+                    </button>
+                    <button
+                      v-if="getCardMode(question) !== 'both'"
+                      type="button"
+                      class="btn btn-sm"
+                      :disabled="
+                        !getSingleTranslateAction(question).canTranslate ||
+                        aiTranslatingId === question.id ||
+                        topicBatch !== null
+                      "
+                      @click="translateQuestion(question, getSingleTranslateAction(question).targetLang)"
+                    >
+                      <span v-if="aiTranslatingId === question.id" class="spinner" />
+                      <Icon v-else name="languages" :size="14" />
+                      {{
+                        aiTranslatingId === question.id
+                          ? $t('ai.translating')
+                          : getSingleTranslateAction(question).label
+                      }}
+                    </button>
+                  </div>
                 </div>
 
-                <!-- Single-language Vietnamese editor -->
+                <!-- Single-language Vietnamese -->
                 <template v-if="getCardMode(question) === 'vi'">
-                  <input
-                    v-model="question.questionVi"
-                    class="question-prompt-input"
-                    :aria-label="$t('interview.questionViLabel')"
-                    :placeholder="$t('interview.questionViPlaceholder')"
-                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                    @keydown.meta.enter.prevent="saveQuestion(question)"
-                  />
-                  <textarea
-                    :id="`answer-${question.id}-vi`"
-                    v-model="question.answerVi"
-                    v-autosize
-                    class="question-textarea"
-                    :aria-label="`${$t('interview.answerLabel')} (VI): ${question.questionVi || question.questionEn}`"
-                    :placeholder="$t('interview.answerViPlaceholder')"
-                    @input="onTextareaInput"
-                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                    @keydown.meta.enter.prevent="saveQuestion(question)"
-                  />
+                  <template v-if="isQuestionEditing(question.id)">
+                    <input
+                      v-model="question.questionVi"
+                      class="question-prompt-input"
+                      :aria-label="$t('interview.questionViLabel')"
+                      :placeholder="$t('interview.questionViPlaceholder')"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <div class="question-editor-box">
+                      <div class="md-toolbar">
+                        <div class="row" style="gap: 2px">
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'vi', '\n```js\n', '\n```\n', 'code')"
+                          >
+                            {{ $t('interview.codeBlockTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'vi', '`', '`', 'code')"
+                          >
+                            {{ $t('interview.inlineCodeTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'vi', '**', '**', 'text')"
+                          >
+                            {{ $t('interview.boldTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'vi', '\n- ', '', 'item')"
+                          >
+                            {{ $t('interview.listTool') }}
+                          </button>
+                        </div>
+                        <span class="kbd kbd-desktop-only">{{ $t('interview.tabIndentHint') }}</span>
+                      </div>
+                      <textarea
+                        :id="`answer-${question.id}-vi`"
+                        v-model="question.answerVi"
+                        v-autosize
+                        class="question-textarea"
+                        :aria-label="`${$t('interview.answerLabel')} (VI): ${question.questionVi || question.questionEn}`"
+                        :placeholder="$t('interview.answerViPlaceholder')"
+                        @input="onTextareaInput"
+                        @keydown="onAnswerKeydown($event, question, 'vi')"
+                      />
+                    </div>
+                  </template>
+                  <div v-else-if="question.answerVi.trim()" class="question-answer-view">
+                    <MarkdownView :content="question.answerVi" />
+                  </div>
+                  <div v-else class="question-answer-empty">
+                    <span>{{ $t('interview.noAnswerYet') }}</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      @click="startEditingQuestion(question, 'vi')"
+                    >
+                      <Icon name="edit" :size="13" /> {{ $t('interview.writeAnswerCta') }}
+                    </button>
+                  </div>
                 </template>
 
-                <!-- Single-language English editor -->
+                <!-- Single-language English -->
                 <template v-else-if="getCardMode(question) === 'en'">
-                  <input
-                    v-model="question.questionEn"
-                    class="question-prompt-input"
-                    :aria-label="$t('interview.questionEnLabel')"
-                    :placeholder="$t('interview.questionEnPlaceholder')"
-                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                    @keydown.meta.enter.prevent="saveQuestion(question)"
-                  />
-                  <textarea
-                    :id="`answer-${question.id}-en`"
-                    v-model="question.answerEn"
-                    v-autosize
-                    class="question-textarea"
-                    :aria-label="`${$t('interview.answerLabel')} (EN): ${question.questionEn || question.questionVi}`"
-                    :placeholder="$t('interview.answerEnPlaceholder')"
-                    @input="onTextareaInput"
-                    @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                    @keydown.meta.enter.prevent="saveQuestion(question)"
-                  />
+                  <template v-if="isQuestionEditing(question.id)">
+                    <input
+                      v-model="question.questionEn"
+                      class="question-prompt-input"
+                      :aria-label="$t('interview.questionEnLabel')"
+                      :placeholder="$t('interview.questionEnPlaceholder')"
+                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                      @keydown.meta.enter.prevent="saveQuestion(question)"
+                    />
+                    <div class="question-editor-box">
+                      <div class="md-toolbar">
+                        <div class="row" style="gap: 2px">
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'en', '\n```js\n', '\n```\n', 'code')"
+                          >
+                            {{ $t('interview.codeBlockTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'en', '`', '`', 'code')"
+                          >
+                            {{ $t('interview.inlineCodeTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'en', '**', '**', 'text')"
+                          >
+                            {{ $t('interview.boldTool') }}
+                          </button>
+                          <button
+                            type="button"
+                            class="md-tool-btn"
+                            @click="insertMarkdownSnippet(question, 'en', '\n- ', '', 'item')"
+                          >
+                            {{ $t('interview.listTool') }}
+                          </button>
+                        </div>
+                        <span class="kbd kbd-desktop-only">{{ $t('interview.tabIndentHint') }}</span>
+                      </div>
+                      <textarea
+                        :id="`answer-${question.id}-en`"
+                        v-model="question.answerEn"
+                        v-autosize
+                        class="question-textarea"
+                        :aria-label="`${$t('interview.answerLabel')} (EN): ${question.questionEn || question.questionVi}`"
+                        :placeholder="$t('interview.answerEnPlaceholder')"
+                        @input="onTextareaInput"
+                        @keydown="onAnswerKeydown($event, question, 'en')"
+                      />
+                    </div>
+                  </template>
+                  <div v-else-if="question.answerEn.trim()" class="question-answer-view">
+                    <MarkdownView :content="question.answerEn" />
+                  </div>
+                  <div v-else class="question-answer-empty">
+                    <span>{{ $t('interview.noAnswerYet') }}</span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      @click="startEditingQuestion(question, 'en')"
+                    >
+                      <Icon name="edit" :size="13" /> {{ $t('interview.writeAnswerCta') }}
+                    </button>
+                  </div>
                 </template>
 
-                <!-- Side-by-side bilingual editor -->
+                <!-- Side-by-side bilingual -->
                 <div v-else class="question-bilingual-grid">
                   <div class="question-lang-pane">
                     <div class="question-lang-pane-head">
@@ -1596,25 +1814,78 @@ onBeforeUnmount(() => {
                         }}
                       </button>
                     </div>
-                    <input
-                      v-model="question.questionVi"
-                      class="question-prompt-input"
-                      :aria-label="$t('interview.questionViLabel')"
-                      :placeholder="$t('interview.questionViPlaceholder')"
-                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                      @keydown.meta.enter.prevent="saveQuestion(question)"
-                    />
-                    <textarea
-                      :id="`answer-${question.id}-vi`"
-                      v-model="question.answerVi"
-                      v-autosize
-                      class="question-textarea"
-                      :aria-label="`${$t('interview.answerLabel')} (VI)`"
-                      :placeholder="$t('interview.answerViPlaceholder')"
-                      @input="onTextareaInput"
-                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                      @keydown.meta.enter.prevent="saveQuestion(question)"
-                    />
+                    <template v-if="isQuestionEditing(question.id)">
+                      <input
+                        v-model="question.questionVi"
+                        class="question-prompt-input"
+                        :aria-label="$t('interview.questionViLabel')"
+                        :placeholder="$t('interview.questionViPlaceholder')"
+                        @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                        @keydown.meta.enter.prevent="saveQuestion(question)"
+                      />
+                      <div class="question-editor-box">
+                        <div class="md-toolbar">
+                          <div class="row" style="gap: 2px">
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'vi', '\n```js\n', '\n```\n', 'code')"
+                            >
+                              {{ $t('interview.codeBlockTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'vi', '`', '`', 'code')"
+                            >
+                              {{ $t('interview.inlineCodeTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'vi', '**', '**', 'text')"
+                            >
+                              {{ $t('interview.boldTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'vi', '\n- ', '', 'item')"
+                            >
+                              {{ $t('interview.listTool') }}
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          :id="`answer-${question.id}-vi`"
+                          v-model="question.answerVi"
+                          v-autosize
+                          class="question-textarea"
+                          :aria-label="`${$t('interview.answerLabel')} (VI)`"
+                          :placeholder="$t('interview.answerViPlaceholder')"
+                          @input="onTextareaInput"
+                          @keydown="onAnswerKeydown($event, question, 'vi')"
+                        />
+                      </div>
+                    </template>
+                    <template v-else>
+                      <p v-if="question.questionVi.trim()" class="question-pane-prompt">
+                        {{ question.questionVi }}
+                      </p>
+                      <div v-if="question.answerVi.trim()" class="question-answer-view">
+                        <MarkdownView :content="question.answerVi" />
+                      </div>
+                      <div v-else class="question-answer-empty">
+                        <span>{{ $t('interview.noAnswerYet') }}</span>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          @click="startEditingQuestion(question, 'vi')"
+                        >
+                          <Icon name="edit" :size="13" /> {{ $t('interview.writeAnswerCta') }}
+                        </button>
+                      </div>
+                    </template>
                     <div v-if="answerStats(question.answerVi)" class="question-meta-inline tabular">
                       {{ answerStats(question.answerVi) }}
                     </div>
@@ -1648,25 +1919,78 @@ onBeforeUnmount(() => {
                         }}
                       </button>
                     </div>
-                    <input
-                      v-model="question.questionEn"
-                      class="question-prompt-input"
-                      :aria-label="$t('interview.questionEnLabel')"
-                      :placeholder="$t('interview.questionEnPlaceholder')"
-                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                      @keydown.meta.enter.prevent="saveQuestion(question)"
-                    />
-                    <textarea
-                      :id="`answer-${question.id}-en`"
-                      v-model="question.answerEn"
-                      v-autosize
-                      class="question-textarea"
-                      :aria-label="`${$t('interview.answerLabel')} (EN)`"
-                      :placeholder="$t('interview.answerEnPlaceholder')"
-                      @input="onTextareaInput"
-                      @keydown.ctrl.enter.prevent="saveQuestion(question)"
-                      @keydown.meta.enter.prevent="saveQuestion(question)"
-                    />
+                    <template v-if="isQuestionEditing(question.id)">
+                      <input
+                        v-model="question.questionEn"
+                        class="question-prompt-input"
+                        :aria-label="$t('interview.questionEnLabel')"
+                        :placeholder="$t('interview.questionEnPlaceholder')"
+                        @keydown.ctrl.enter.prevent="saveQuestion(question)"
+                        @keydown.meta.enter.prevent="saveQuestion(question)"
+                      />
+                      <div class="question-editor-box">
+                        <div class="md-toolbar">
+                          <div class="row" style="gap: 2px">
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'en', '\n```js\n', '\n```\n', 'code')"
+                            >
+                              {{ $t('interview.codeBlockTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'en', '`', '`', 'code')"
+                            >
+                              {{ $t('interview.inlineCodeTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'en', '**', '**', 'text')"
+                            >
+                              {{ $t('interview.boldTool') }}
+                            </button>
+                            <button
+                              type="button"
+                              class="md-tool-btn"
+                              @click="insertMarkdownSnippet(question, 'en', '\n- ', '', 'item')"
+                            >
+                              {{ $t('interview.listTool') }}
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          :id="`answer-${question.id}-en`"
+                          v-model="question.answerEn"
+                          v-autosize
+                          class="question-textarea"
+                          :aria-label="`${$t('interview.answerLabel')} (EN)`"
+                          :placeholder="$t('interview.answerEnPlaceholder')"
+                          @input="onTextareaInput"
+                          @keydown="onAnswerKeydown($event, question, 'en')"
+                        />
+                      </div>
+                    </template>
+                    <template v-else>
+                      <p v-if="question.questionEn.trim()" class="question-pane-prompt">
+                        {{ question.questionEn }}
+                      </p>
+                      <div v-if="question.answerEn.trim()" class="question-answer-view">
+                        <MarkdownView :content="question.answerEn" />
+                      </div>
+                      <div v-else class="question-answer-empty">
+                        <span>{{ $t('interview.noAnswerYet') }}</span>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          @click="startEditingQuestion(question, 'en')"
+                        >
+                          <Icon name="edit" :size="13" /> {{ $t('interview.writeAnswerCta') }}
+                        </button>
+                      </div>
+                    </template>
                     <div v-if="answerStats(question.answerEn)" class="question-meta-inline tabular">
                       {{ answerStats(question.answerEn) }}
                     </div>
@@ -1722,9 +2046,9 @@ onBeforeUnmount(() => {
                   </div>
                   <div v-if="aiTranslatePreviews[question.id]!.translatedAnswer">
                     <div class="field-label">{{ $t('interview.answerLabel') }}</div>
-                    <p class="text-soft mt-4" style="white-space: pre-line">
-                      {{ aiTranslatePreviews[question.id]!.translatedAnswer }}
-                    </p>
+                    <div class="mt-4">
+                      <MarkdownView :content="aiTranslatePreviews[question.id]!.translatedAnswer" />
+                    </div>
                   </div>
                 </div>
 
@@ -1803,6 +2127,15 @@ onBeforeUnmount(() => {
                           ? $t('ai.interviewReviewing')
                           : `${$t('ai.interviewReviewBtn')} (${getActiveReviewLang(question).toUpperCase()})`
                       }}
+                    </button>
+                    <button
+                      v-if="isQuestionEditing(question.id) || isQuestionDirty(question)"
+                      type="button"
+                      class="btn btn-sm"
+                      :disabled="savingQuestionIds[question.id]"
+                      @click="cancelEditingQuestion(question)"
+                    >
+                      {{ $t('interview.cancelEdit') }}
                     </button>
                     <button
                       type="button"
@@ -1887,9 +2220,9 @@ onBeforeUnmount(() => {
                         {{ $t('ai.interviewApplyAnswer') }}
                       </button>
                     </div>
-                    <p class="text-soft mt-8" style="white-space: pre-line">
-                      {{ aiReviews[question.id]!.improvedAnswer }}
-                    </p>
+                    <div class="mt-8">
+                      <MarkdownView :content="aiReviews[question.id]!.improvedAnswer" />
+                    </div>
                   </div>
 
                   <div v-if="aiReviews[question.id]!.followUpQuestions.length > 0" class="mt-12">

@@ -13,6 +13,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'web/src/**/*.test.ts'],
+    setupFiles: ['web/src/test/dompurify-happydom.ts'],
     testTimeout: 30000,
     hookTimeout: 60000,
   },

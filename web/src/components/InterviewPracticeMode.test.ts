@@ -151,4 +151,35 @@ describe('InterviewPracticeMode', () => {
     });
     expect(wrapper.text()).toContain('What is a closure?');
   });
+
+  it('renders fenced code blocks in saved answers with syntax highlighting when flipped', async () => {
+    const topics = makeTopics();
+    topics[0]!.questions[0]!.answerVi = [
+      'Ví dụ:',
+      '```js',
+      "console.log('A');",
+      'Promise.resolve().then(() => {',
+      "  console.log('promise');",
+      '});',
+      '```',
+    ].join('\n');
+
+    const wrapper = mount(InterviewPracticeMode, {
+      global: { plugins: [i18n] },
+      props: { topics },
+    });
+
+    const viBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Tiếng Việt');
+    await viBtn!.trigger('click');
+
+    const flipBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Hiện đáp án') || b.text().includes('Show answer'));
+    await flipBtn!.trigger('click');
+
+    const codeEl = wrapper.find('.feature-card .md-code-block pre code.language-js');
+    expect(codeEl.exists()).toBe(true);
+    expect(codeEl.text()).toContain("  console.log('promise');");
+    expect(wrapper.findAll('.feature-card span[class^="hljs-"]').length).toBeGreaterThan(0);
+  });
 });
