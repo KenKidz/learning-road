@@ -1,5 +1,8 @@
 import { and, eq } from 'drizzle-orm';
-import { splitSingleLangFields } from '../../shared/interview-lang';
+import {
+  splitSingleLangFields,
+  type BilingualInterviewFields,
+} from '../../shared/interview-lang';
 import type { AppDb } from './client';
 import {
   appMeta,
@@ -18,9 +21,10 @@ import {
   seedInterviewChecklist,
   seedInterviewTopics,
   seedProject,
+  type SeedInterviewQuestionItem,
 } from './seed-data';
 
-export const SEED_VERSION = '5';
+export const SEED_VERSION = '7';
 const SEED_KEY = 'seed_version';
 
 export interface SeedResult {
@@ -193,9 +197,41 @@ async function upsertSeedProject(tx: Tx): Promise<void> {
   }
 }
 
-async function upsertSeedInterviews(tx: Tx): Promise<void> {
+function resolveSeedQuestionFields(item: SeedInterviewQuestionItem): BilingualInterviewFields {
+  if (item.questionVi !== undefined || item.questionEn !== undefined) {
+    return {
+      questionVi: item.questionVi ?? '',
+      questionEn: item.questionEn ?? '',
+      answerVi: item.answerVi ?? '',
+      answerEn: item.answerEn ?? '',
+    };
+  }
+  return splitSingleLangFields(item.question ?? '', item.answer ?? '');
+}
+
+export function shouldUpgradeSeedQuestion(
+  previousSeedVersion: number,
+  upgradeVersion?: string,
+): boolean {
+  if (!upgradeVersion) return false;
+  const target = Number.parseInt(upgradeVersion, 10);
+  return Number.isFinite(target) && target > 0 && previousSeedVersion < target;
+}
+
+function matchesAnyQuestionKey(
+  row: { questionVi: string; questionEn: string },
+  keys: Set<string>,
+): boolean {
+  if (keys.size === 0) return false;
+  const vi = row.questionVi.trim();
+  const en = row.questionEn.trim();
+  return (vi.length > 0 && keys.has(vi)) || (en.length > 0 && keys.has(en));
+}
+
+async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promise<void> {
   const existingTopics = await tx.select().from(interviewTopics);
   const byName = new Map(existingTopics.map((topic) => [topic.name, topic]));
+  const topicIdByName = new Map<string, number>();
 
   let topicOrder = 10;
   for (const topic of seedInterviewTopics) {
@@ -230,46 +266,130 @@ async function upsertSeedInterviews(tx: Tx): Promise<void> {
           .where(eq(interviewTopics.id, existing.id));
       }
     }
+    topicIdByName.set(topic.name, topicId);
     topicOrder += 10;
+  }
 
-    const currentQuestions = await tx
-      .select()
-      .from(interviewQuestions)
-      .where(eq(interviewQuestions.topicId, topicId));
+  const allExistingQuestions = await tx.select().from(interviewQuestions);
 
-    const hasUserAnswers = currentQuestions.some(
-      (q) =>
-        q.answerVi.trim().length > 0 ||
-        q.answerEn.trim().length > 0 ||
-        q.confidenceLevel !== null ||
-        q.lastReviewedAt !== null,
-    );
+  for (const topic of seedInterviewTopics) {
+    const topicId = topicIdByName.get(topic.name);
+    if (topicId === undefined) continue;
 
-    if (currentQuestions.length === 0 || !hasUserAnswers) {
-      if (currentQuestions.length > 0) {
-        await tx.delete(interviewQuestions).where(eq(interviewQuestions.topicId, topicId));
+    for (const item of topic.questions) {
+      const fields = resolveSeedQuestionFields(item);
+      const ownKeys = new Set(
+        [fields.questionVi.trim(), fields.questionEn.trim()].filter((key) => key.length > 0),
+      );
+      const replaceKeys = new Set(
+        (item.replaces ?? []).map((key) => key.trim()).filter((key) => key.length > 0),
+      );
+
+      const ownMatch =
+        allExistingQuestions.find(
+          (q) => q.topicId === topicId && matchesAnyQuestionKey(q, ownKeys),
+        ) ?? allExistingQuestions.find((q) => matchesAnyQuestionKey(q, ownKeys));
+
+      if (ownMatch) {
+        if (shouldUpgradeSeedQuestion(previousSeedVersion, item.upgradeVersion)) {
+          const now = new Date();
+          await tx
+            .update(interviewQuestions)
+            .set({
+              topicId,
+              questionVi: fields.questionVi,
+              questionEn: fields.questionEn,
+              answerVi: fields.answerVi,
+              answerEn: fields.answerEn,
+              updatedAt: now,
+            })
+            .where(eq(interviewQuestions.id, ownMatch.id));
+
+          ownMatch.topicId = topicId;
+          ownMatch.questionVi = fields.questionVi;
+          ownMatch.questionEn = fields.questionEn;
+          ownMatch.answerVi = fields.answerVi;
+          ownMatch.answerEn = fields.answerEn;
+          ownMatch.updatedAt = now;
+          continue;
+        }
+
+        const hasNoAnswersOrProgress =
+          !ownMatch.answerVi.trim() &&
+          !ownMatch.answerEn.trim() &&
+          ownMatch.confidenceLevel === null &&
+          ownMatch.lastReviewedAt === null;
+
+        if (hasNoAnswersOrProgress) {
+          const nextQuestionVi = ownMatch.questionVi.trim()
+            ? ownMatch.questionVi
+            : fields.questionVi;
+          const nextQuestionEn = ownMatch.questionEn.trim()
+            ? ownMatch.questionEn
+            : fields.questionEn;
+          const nextAnswerVi = fields.answerVi;
+          const nextAnswerEn = fields.answerEn;
+          const now = new Date();
+
+          await tx
+            .update(interviewQuestions)
+            .set({
+              questionVi: nextQuestionVi,
+              questionEn: nextQuestionEn,
+              answerVi: nextAnswerVi,
+              answerEn: nextAnswerEn,
+              updatedAt: now,
+            })
+            .where(eq(interviewQuestions.id, ownMatch.id));
+
+          ownMatch.questionVi = nextQuestionVi;
+          ownMatch.questionEn = nextQuestionEn;
+          ownMatch.answerVi = nextAnswerVi;
+          ownMatch.answerEn = nextAnswerEn;
+          ownMatch.updatedAt = now;
+        }
+        continue;
       }
-      for (const item of topic.questions) {
-        const fields = splitSingleLangFields(item.question, item.answer);
-        await tx.insert(interviewQuestions).values({
+
+      if (replaceKeys.size > 0) {
+        const replaceMatch =
+          allExistingQuestions.find(
+            (q) => q.topicId === topicId && matchesAnyQuestionKey(q, replaceKeys),
+          ) ?? allExistingQuestions.find((q) => matchesAnyQuestionKey(q, replaceKeys));
+
+        if (replaceMatch) {
+          const now = new Date();
+          await tx
+            .update(interviewQuestions)
+            .set({
+              topicId,
+              questionVi: fields.questionVi,
+              questionEn: fields.questionEn,
+              answerVi: fields.answerVi,
+              answerEn: fields.answerEn,
+              updatedAt: now,
+            })
+            .where(eq(interviewQuestions.id, replaceMatch.id));
+
+          replaceMatch.topicId = topicId;
+          replaceMatch.questionVi = fields.questionVi;
+          replaceMatch.questionEn = fields.questionEn;
+          replaceMatch.answerVi = fields.answerVi;
+          replaceMatch.answerEn = fields.answerEn;
+          replaceMatch.updatedAt = now;
+          continue;
+        }
+      }
+
+      const [inserted] = await tx
+        .insert(interviewQuestions)
+        .values({
           topicId,
           ...fields,
-        });
-      }
-    } else {
-      const existingQuestions = new Set<string>();
-      for (const q of currentQuestions) {
-        if (q.questionVi.trim()) existingQuestions.add(q.questionVi);
-        if (q.questionEn.trim()) existingQuestions.add(q.questionEn);
-      }
-      for (const item of topic.questions) {
-        if (!existingQuestions.has(item.question)) {
-          const fields = splitSingleLangFields(item.question, item.answer);
-          await tx.insert(interviewQuestions).values({
-            topicId,
-            ...fields,
-          });
-        }
+        })
+        .returning();
+      if (inserted) {
+        allExistingQuestions.push(inserted);
       }
     }
   }
@@ -324,6 +444,8 @@ export async function seedDatabase(db: AppDb): Promise<SeedResult> {
     return { seeded: false, reason: 'seed marker already present' };
   }
 
+  const previousSeedVersion = Number.parseInt(marker[0]?.value ?? '0', 10) || 0;
+
   await db.transaction(async (tx) => {
     const existingSettings = await tx.select({ id: userSettings.id }).from(userSettings).limit(1);
     if (existingSettings.length === 0) {
@@ -332,7 +454,7 @@ export async function seedDatabase(db: AppDb): Promise<SeedResult> {
 
     await upsertSeedCourses(tx);
     await upsertSeedProject(tx);
-    await upsertSeedInterviews(tx);
+    await upsertSeedInterviews(tx, previousSeedVersion);
 
     if (marker.length === 0) {
       await tx.insert(appMeta).values({ key: SEED_KEY, value: SEED_VERSION });

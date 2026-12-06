@@ -19,8 +19,14 @@ export interface SeedCourse {
 }
 
 export interface SeedInterviewQuestionItem {
-  question: string;
-  answer: string;
+  question?: string;
+  answer?: string;
+  questionVi?: string;
+  questionEn?: string;
+  answerVi?: string;
+  answerEn?: string;
+  replaces?: string[];
+  upgradeVersion?: string;
 }
 
 export interface SeedInterviewTopicItem {
@@ -852,14 +858,17 @@ export const seedInterviewTopics: SeedInterviewTopicItem[] = [
 - Khi nào gây Memory Leak: Khi closure giữ tham chiếu tới một object/DOM node lớn nhưng bản thân closure đó lại nằm trong một listener chưa được gỡ (addEventListener, setInterval, event bus toàn cục) khi component đã unmount. Cách khắc phục: luôn dọn dẹp (cleanup) trong onUnmounted (Vue) hoặc cleanup function của useEffect (React).`,
       },
       {
+        upgradeVersion: '7',
         question: 'Giải thích chi tiết Event Loop, Call Stack, Microtask Queue và Macrotask Queue bằng ví dụ thực tế.',
-        answer: `- JavaScript là single-threaded trên main thread nhưng xử lý bất đồng bộ nhờ Event Loop.
+        answer: `- JavaScript là ngôn ngữ đơn luồng (single-threaded) trên main thread, thực thi theo **Call Stack**. Các tác vụ bất đồng bộ được đẩy sang Web APIs (hoặc Node APIs) và khi hoàn thành sẽ đưa callback vào hàng đợi:
+  + **Microtask Queue (ưu tiên cao hơn):** \`Promise.then/catch/finally\`, \`queueMicrotask\`, \`MutationObserver\`.
+  + **Macrotask Queue (Task Queue):** \`setTimeout\`, \`setInterval\`, DOM events, \`MessageChannel\`, I/O.
 - Thứ tự thực thi trong mỗi vòng lặp (tick):
   1. Thực thi toàn bộ code đồng bộ trên Call Stack cho tới khi rỗng.
-  2. Rút cạn toàn bộ Microtask Queue (Promise.then/catch/finally, queueMicrotask, MutationObserver) — kể cả microtask mới sinh ra trong lúc chạy microtask.
+  2. Rút cạn **toàn bộ Microtask Queue** — kể cả microtask mới sinh ra trong lúc đang chạy microtask.
   3. Trình duyệt cập nhật giao diện (Render/Layout/Paint) nếu đến nhịp frame (~16.6ms).
-  4. Lấy đúng 1 Macrotask (setTimeout, setInterval, MessageChannel, I/O event) đưa vào Call Stack, rồi quay lại bước 2 (rút cạn Microtask).
-- Lưu ý phỏng vấn: Nếu tạo vòng lặp microtask vô tận, trình duyệt sẽ bị treo cứng (starvation) vì không bao giờ đến bước render và macrotask.`,
+  4. Lấy đúng **1 Macrotask** từ Macrotask Queue đưa lên Call Stack, rồi quay lại bước 2 (rút cạn Microtask Queue).
+- Lưu ý thực chiến & phỏng vấn: Nếu tạo vòng lặp microtask đệ quy vô tận, trình duyệt sẽ bị treo cứng (starvation / block rendering) vì không bao giờ đến bước render và macrotask. Hiểu Event Loop đặc biệt quan trọng khi xử lý stream giá/giao dịch dày đặc để không làm đơ UI.`,
       },
       {
         question: 'Phân biệt Promise.all, Promise.allSettled, Promise.race và Promise.any. Làm sao hủy (cancel) một request fetch đang chạy?',
@@ -1068,12 +1077,20 @@ I use v-show when an element needs to be shown and hidden frequently.`,
       'Trọng tâm phỏng vấn React: cơ chế Re-render & Reconciliation, quản lý side-effects, Server State vs Client State và kiến trúc React Server Components.',
     questions: [
       {
-        question: 'Điều gì kích hoạt một React component re-render? Khi nào thực sự cần dùng useMemo, useCallback và React.memo?',
-        answer: `- Component re-render khi: (1) State của chính nó thay đổi (useState/useReducer), (2) Component cha của nó re-render (dù props truyền xuống không đổi, trừ khi con được bọc React.memo), hoặc (3) Giá trị của Context mà nó đang useContext thay đổi.
-- Khi nào dùng useMemo / useCallback:
-  + useMemo chỉ đáng dùng khi phép tính thực sự nặng (lọc/sắp xếp mảng hàng nghìn phần tử) hoặc khi cần giữ nguyên tham chiếu object/array truyền vào dependency array của hook khác hoặc vào component con đã bọc React.memo.
-  + useCallback dùng để giữ tham chiếu hàm ổn định khi truyền xuống component con đã được memo hóa hoặc làm dependency của useEffect.
-- Giải pháp kiến trúc tốt hơn cả memo thủ công: Đẩy state xuống component con gần nhất (state colocation) hoặc dùng pattern truyền component qua prop children để khi cha đổi state, children không bị re-render.`,
+        replaces: [
+          'Điều gì kích hoạt một React component re-render? Khi nào thực sự cần dùng useMemo, useCallback và React.memo?',
+        ],
+        upgradeVersion: '7',
+        question: 'Trong React, khi nào component bị re-render và bạn tối ưu hiệu năng thế nào (State, TanStack Query/Zustand, Memoization & Virtualization)?',
+        answer: `* **3 nguyên nhân kích hoạt re-render:**
+  1. State của chính component thay đổi (\`useState\`/\`useReducer\`).
+  2. Props truyền từ cha thay đổi hoặc Component cha re-render (dù props không đổi, trừ khi con được bọc \`React.memo\`).
+  3. Giá trị của \`Context\` mà component đang tiêu thụ (\`useContext\`) thay đổi.
+* **4 lớp tối ưu hiệu năng thực tế:**
+  1. **Cấu trúc lại State (hiệu quả nhất):** Đẩy state xuống thấp nhất có thể (state colocation) thay vì ôm hết ở component cha; dùng pattern truyền component qua \`children\` prop để component con không bị re-render theo cha.
+  2. **Tách Server State và Client State:** Dùng **TanStack Query** quản lý cache/fetch/refetch dữ liệu API và **Zustand** cho UI state nhẹ với selector cụ thể (\`useStore(s => s.activeTab)\`), tránh re-render toàn bộ cây.
+  3. **Memoization có chọn lọc:** Dùng \`React.memo\`, \`useMemo\` (khi phép tính nặng hoặc cần giữ tham chiếu object/array), \`useCallback\` (giữ tham chiếu hàm cho con đã memo hóa hoặc dependency của \`useEffect\`) cho các component nặng như bảng danh sách giao dịch dài, biểu đồ — không lạm dụng bừa bãi vì bản thân việc so sánh props cũng tốn chi phí.
+  4. **Virtualization & Batching:** Dùng virtual list cho bảng hàng nghìn dòng lịch sử giao dịch; kết hợp throttle / \`requestAnimationFrame\` khi nhận dữ liệu real-time.`,
       },
       {
         question: 'Những lỗi phổ biến nhất khi dùng useEffect là gì và cách phòng tránh (Stale Closure, Race Condition, Cascading Renders)?',
@@ -1190,24 +1207,47 @@ Some common optimization techniques include:
 I prefer measuring performance before and after optimization instead of making assumptions.`,
       },
       {
-        question: 'How do you implement responsive web design?',
-        answer: `I usually follow a mobile-first approach.
-
-I start with a layout for smaller screens and then adjust it for tablets and desktops using CSS media queries, Flexbox, Grid, or Tailwind CSS.
-
-I also pay attention to touch interactions, button sizes, form usability, content overflow, and responsive tables.
-
-Finally, I test the application across different viewport sizes to make sure the user experience is consistent.`,
+        replaces: ['How do you implement responsive web design?'],
+        upgradeVersion: '7',
+        questionVi: 'Làm sao tối ưu giao diện Responsive và trải nghiệm UX cho các ứng dụng Fintech (Ví điện tử, Thanh toán, Mobile Banking)?',
+        answerVi: `* **Mobile-first & Touch-friendly:** Các nút hành động chính (Xác nhận chuyển tiền, Nạp tiền) đặt ở vùng ngón cái dễ chạm (bottom sticky bar), kích thước vùng chạm tối thiểu \`44x44px\`, dùng đúng \`inputmode="decimal"\` / \`"numeric"\` để điện thoại tự bật bàn phím số.
+* **Độ chính xác số học tiền tệ:** Trong JavaScript, kiểu \`Number\` dùng dấu phẩy động IEEE 754 nên \`0.1 + 0.2 !== 0.3\`. Với tiền tệ phải tránh tính toán sai số (dùng thư viện decimal như \`decimal.js\`/\`big.js\` hoặc làm việc theo đơn vị nguyên nhỏ nhất như đồng/cent, và luôn tin tưởng kết quả tính cuối cùng từ Backend).
+* **Chống bấm đúp (Double Submit) & Phản hồi rõ ràng:** Disable nút ngay khi đang gửi lệnh thanh toán, hiển thị loading state rõ ràng, xử lý timeout mạng mượt mà (không để người dùng hoang mang không biết đã trừ tiền chưa).
+* **Tối ưu tải trang & Caching:** Code-splitting theo route, lazy load module nặng, caching thông minh cho danh mục tĩnh (như danh sách ngân hàng, tỷ giá ít đổi) — tương tự cách từng tối ưu Pinia caching giảm 50% request ở dự án trước.`,
+        questionEn: 'How do you optimize responsive UI and UX for Fintech applications (E-wallets, Payments, Mobile Banking)?',
+        answerEn: `* **Mobile-first & Touch-friendly:** Place primary action buttons (Confirm Transfer, Deposit) in the thumb zone (bottom sticky bar) with at least \`44x44px\` touch targets, and set \`inputmode="decimal"\` / \`"numeric"\` so mobile devices open the numeric keypad automatically.
+* **Monetary Arithmetic Precision:** JavaScript's IEEE 754 \`Number\` causes floating-point inaccuracies (\`0.1 + 0.2 !== 0.3\`). Avoid precision bugs by using a decimal library (\`decimal.js\`/\`big.js\`) or integer minor units (cents/dong), and always treat Backend calculations as the source of truth.
+* **Prevent Double Submit & Clear Feedback:** Disable the submit button immediately while a payment request is in flight, show clear loading states, and handle network timeouts gracefully so users are never left unsure whether funds were deducted.
+* **Page Load & Caching Optimization:** Apply route-based code splitting, lazy-load heavy modules, and smart client-side caching for static/slow-changing catalogs (bank lists, exchange rates) — similar to how Pinia caching reduced redundant API requests by ~50% in a previous project.`,
       },
       {
-        question: 'What are XSS and CSRF?',
-        answer: `XSS stands for Cross-Site Scripting. It happens when attackers inject malicious scripts into a web page.
-
-To prevent XSS, we should avoid rendering untrusted HTML, sanitize user-generated content when necessary, and use security policies such as Content Security Policy.
-
-CSRF stands for Cross-Site Request Forgery. It happens when attackers trick a user's browser into sending unauthorized requests using the user's existing authentication cookies.
-
-Common protection methods include CSRF tokens, SameSite cookies, and validating request origins.`,
+        replaces: ['What are XSS and CSRF?'],
+        upgradeVersion: '7',
+        questionVi: 'Các lỗ hổng bảo mật web phổ biến (XSS, CSRF) và cách phòng tránh ở Frontend?',
+        answerVi: `* **XSS (Cross-Site Scripting):** Kẻ tấn công chèn mã JS độc hại vào trang để đánh cắp token/dữ liệu.
+  * *Phòng tránh:* Không dùng \`dangerouslySetInnerHTML\` (React) hay \`v-html\` (Vue) với dữ liệu chưa sanitize (phải lọc qua DOMPurify nếu bắt buộc); thiết lập header **CSP (Content Security Policy)**; lưu session/refresh token trong **HttpOnly Cookie** thay vì \`localStorage\` để JS không đọc được.
+* **CSRF (Cross-Site Request Forgery):** Trang web độc hại lợi dụng cookie đăng nhập có sẵn của trình duyệt để gửi lệnh chuyển tiền trái phép.
+  * *Phòng tránh:* Đặt cờ cookie \`SameSite=Lax\` hoặc \`Strict\` + \`Secure\`, kết hợp **CSRF Token** (Double Submit Cookie hoặc Synchronizer Token) cho các request thay đổi dữ liệu (\`POST/PUT/DELETE\`), và xác thực bổ sung (OTP/PIN/Biometric) cho các bước giao dịch tài chính quan trọng.`,
+        questionEn: 'What are XSS and CSRF, and how do you prevent them on the frontend?',
+        answerEn: `* **XSS (Cross-Site Scripting):** Attackers inject malicious JavaScript into a page to steal tokens or sensitive data.
+  * *Prevention:* Avoid \`dangerouslySetInnerHTML\` (React) or \`v-html\` (Vue) with unsanitized input (sanitize with DOMPurify if unavoidable); enforce a strict **CSP (Content Security Policy)** header; store session/refresh tokens in **HttpOnly Cookies** instead of \`localStorage\` so JavaScript cannot read them.
+* **CSRF (Cross-Site Request Forgery):** A malicious site abuses the browser's existing authentication cookies to trigger unauthorized state-changing requests (e.g., fund transfers).
+  * *Prevention:* Set cookie flags \`SameSite=Lax\` or \`Strict\` + \`Secure\`, require **CSRF Tokens** (Double Submit Cookie or Synchronizer Token) on mutating requests (\`POST/PUT/DELETE\`), and enforce step-up authentication (OTP/PIN/Biometric) for critical financial actions.`,
+      },
+      {
+        question: 'Sự khác biệt cốt lõi giữa React và Vue 3 là gì? Bạn áp dụng kinh nghiệm giữa hai bên ra sao?',
+        answer: `* **Cơ chế Reactivity:** Vue 3 dùng **JS Proxy** để theo dõi phụ thuộc tự động ở mức chi tiết (fine-grained reactivity) — chỉ phần template nào phụ thuộc đúng biến đó mới cập nhật, ít phải tự tay memoize. React đi theo hướng **immutable + re-render theo cây** (chạy lại function component rồi diff Virtual DOM).
+* **Hệ sinh thái & Triết lý:** Vue/Nuxt theo hướng *batteries-included* (Pinia, Vue Router, Nuxt SSR/auto-import đồng bộ). React linh hoạt hơn, tự chọn stack (Zustand, TanStack Query, React Hook Form, Zod).
+* **Lợi thế của bản thân:** Làm tốt cả hai giúp nắm chắc bản chất component architecture và state flow, nên khi tiếp cận **Framework nội bộ của JITS**, sẽ đọc hiểu kiến trúc và thích nghi nhanh hơn nhiều so với người chỉ biết một công cụ.`,
+      },
+      {
+        question: 'Hãy giải thích cơ chế `postMessage` bridge giữa Nuxt 3 và React Terminal trong CV của bạn. Bạn xử lý bảo mật và đồng bộ ra sao?',
+        answer: `* **Bài toán:** Client Portal viết bằng Nuxt 3 nhúng Trading Terminal viết bằng React (qua iframe), cần đồng bộ token/auth, tài khoản đang chọn, ngôn ngữ, theme và điều hướng mà không phải reload trang.
+* **Thiết kế giao thức:** Định nghĩa schema message thống nhất (dạng \`{ type, payload, requestId, timestamp }\`) bằng TypeScript ở cả hai đầu, có cơ chế handshake (\`READY\` / \`ACK\`) để đảm bảo iframe đã tải xong mới gửi dữ liệu khởi tạo, tránh race condition.
+* **Bảo mật (rất quan trọng với Fintech):**
+  * Tuyệt đối **không dùng \`targetOrigin = '*'\`**, luôn chỉ định chính xác domain đích khi gửi.
+  * Phía nhận luôn **validate \`event.origin\`** so với whitelist trước khi xử lý message.
+  * Không gửi dữ liệu quá nhạy cảm không cần thiết; validate cấu trúc payload (bằng Zod/type guard) để tránh lỗi runtime hoặc injection.`,
       },
     ],
   },
@@ -1359,14 +1399,20 @@ However, indexes also add overhead to insert, update, and delete operations, so 
 I mainly use these types when working with data models, API requests, and business logic.`,
       },
       {
-        question: 'What is FastAPI?',
-        answer: `FastAPI is a modern Python framework for building APIs.
-
-It supports asynchronous programming, type hints, request validation through Pydantic, and automatic OpenAPI documentation.
-
-It is useful for building REST APIs and backend services.
-
-I have used and explored FastAPI in my projects, but my strongest area is still frontend development.`,
+        replaces: ['What is FastAPI?'],
+        upgradeVersion: '7',
+        questionVi: 'FastAPI có điểm gì mạnh? `async def` và `def` trong FastAPI khác nhau ra sao?',
+        answerVi: `* **Điểm mạnh của FastAPI:** Hiệu năng cao (xây trên Starlette & ASGI), tích hợp sẵn **Pydantic** để validate và serialize dữ liệu tự động qua Python type hints, tự động sinh tài liệu **OpenAPI/Swagger** (giúp Frontend sinh code type-safe client bằng công cụ như Orval rất nhanh), và có hệ thống Dependency Injection gọn gàng.
+* **\`async def\` vs \`def\`:**
+  * Dùng \`async def\` khi bên trong gọi các thao tác I/O bất đồng bộ hỗ trợ \`await\` (như \`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — chạy trực tiếp trên Event Loop chính.
+  * Dùng \`def\` thường khi bên trong dùng thư viện đồng bộ/blocking (như \`requests\`, driver DB sync) — FastAPI sẽ tự động chạy hàm đó trong một **external threadpool** để không làm block Event Loop chính.
+  * *Lỗi kinh điển cần tránh:* Khai báo \`async def\` nhưng bên trong lại gọi hàm blocking (như \`time.sleep\` hay query DB đồng bộ) — sẽ làm treo toàn bộ worker.`,
+        questionEn: 'What are the key strengths of FastAPI, and how do `async def` and `def` differ in FastAPI?',
+        answerEn: `* **Key strengths of FastAPI:** High performance (built on Starlette & ASGI), built-in **Pydantic** validation and serialization via Python type hints, automatic **OpenAPI/Swagger** documentation (making it easy to generate type-safe frontend clients with tools like Orval), and clean Dependency Injection.
+* **\`async def\` vs \`def\`:**
+  * Use \`async def\` when performing asynchronous I/O with \`await\`-compatible libraries (\`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — runs directly on the main Event Loop.
+  * Use regular \`def\` when calling synchronous/blocking libraries (\`requests\`, sync DB drivers) — FastAPI automatically runs it in an **external threadpool** so the main Event Loop is not blocked.
+  * *Classic pitfall to avoid:* Declaring \`async def\` while calling blocking code inside (such as \`time.sleep\` or a sync DB query), which freezes the entire worker.`,
       },
       {
         question: 'What is ORM? What is SQLAlchemy?',
@@ -1451,16 +1497,20 @@ It helps organize database models, queries, and database interactions.`,
   2. Kiểm thử chất lượng AI (AI Evals - chạy khi thay đổi Prompt, Model hoặc thuật toán RAG): Xây dựng bộ tập dữ liệu chuẩn (Golden Dataset gồm 30-50 câu hỏi thực tế và đáp án kỳ vọng), chấm điểm tự động độ bám sát ngữ cảnh (faithfulness) và kiểm tra hồi quy trước khi đưa prompt mới lên production.`,
       },
       {
-        question: 'How did you use Playwright in your project?',
-        answer: `I used Playwright to automate important end-to-end user journeys.
-
-For example, I created tests for authentication, funding, and trading workflows.
-
-A test could simulate a user logging in, navigating to the wallet page, submitting a funding request, and checking the expected result.
-
-I focused on critical business flows because they have a direct impact on the user experience.
-
-I also used assertions to verify the application behavior and make sure the tests were stable.`,
+        replaces: ['How did you use Playwright in your project?'],
+        upgradeVersion: '7',
+        questionVi: 'Bạn dùng Playwright E2E để test những gì? Làm sao để test E2E không bị "flaky" (lúc pass lúc fail)?',
+        answerVi: `* **Phạm vi ưu tiên:** Không test E2E mọi chi tiết nhỏ (tốn thời gian chạy) mà tập trung vào **critical user journeys**: đăng nhập, KYC, nạp/rút tiền, đặt lệnh giao dịch.
+* **Giảm flaky test:**
+  * Dùng locator ổn định theo ngữ nghĩa (\`getByRole\`, \`getByLabel\`, \`data-testid\`) thay vì CSS class dễ đổi.
+  * Tuyệt đối tránh \`waitForTimeout\` cứng; dùng auto-waiting của Playwright và chờ theo trạng thái UI hoặc response API cụ thể.
+  * Cô lập dữ liệu test (mỗi test dùng tài khoản/trạng thái độc lập) để các test chạy song song không đè dữ liệu lên nhau.`,
+        questionEn: 'What do you test with Playwright E2E, and how do you prevent flaky tests?',
+        answerEn: `* **Prioritized scope:** Instead of testing every minor UI detail end-to-end, focus on **critical user journeys**: authentication, KYC, deposit/withdrawal funding, and order placement.
+* **Preventing flaky tests:**
+  * Use resilient semantic locators (\`getByRole\`, \`getByLabel\`, \`data-testid\`) instead of brittle CSS classes.
+  * Never rely on hardcoded \`waitForTimeout\`; leverage Playwright's built-in auto-waiting and wait for explicit UI states or API responses.
+  * Isolate test data (each test uses an independent account/state) so parallel runs never collide or overwrite each other.`,
       },
     ],
   },
@@ -1483,7 +1533,7 @@ I also used assertions to verify the application behavior and make sure the test
     name: 'Redis & Kafka',
     category: 'Backend',
     notes:
-      'Câu hỏi kỹ thuật ngắn về Caching và Event-Driven Systems trong CV. Lưu ý: phân biệt rõ Redis cache vs Pub/Sub; với Kafka nắm chắc producer, consumer, topic và event flow; với dự án WorkPulse luôn nêu rõ là personal project.',
+      'Câu hỏi chuyên sâu về Kafka (Ordering, Delivery Semantics, Retry/DLQ) và Redis (Pub/Sub vs Kafka, Cache Penetration/Breakdown/Avalanche, Distributed Lock, Eviction & Persistence). Lưu ý: Transactional Outbox + Debezium CDC nằm trong chủ đề WorkPulse – Personal Project & System Design.',
     questions: [
       {
         question: 'What is Redis?',
@@ -1494,8 +1544,117 @@ I also used assertions to verify the application behavior and make sure the test
         answer: `Kafka is a distributed event streaming platform used to publish, store, and consume events.`,
       },
       {
-        question: 'What is the difference between Kafka and Redis Pub/Sub?',
-        answer: `Kafka retains events and supports replay, while standard Redis Pub/Sub delivers messages to active subscribers without message persistence.`,
+        question: 'Kafka đảm bảo thứ tự (Ordering) của message như thế nào? Trong bài toán giao dịch tài chính, bạn chọn Partition Key ra sao?',
+        answer: `* **Cơ chế:** Kafka chỉ đảm bảo thứ tự message **trong phạm vi một Partition**, không đảm bảo trên toàn bộ Topic. Trong một **Consumer Group**, mỗi Partition tại một thời điểm chỉ được đọc bởi tối đa **1 Consumer** (nếu số Consumer nhiều hơn số Partition, các Consumer dư ra sẽ ở trạng thái chờ/idle).
+* **Ứng dụng Fintech:** Để các sự kiện của cùng một tài khoản (ví dụ: \`Nạp 10tr\` -> \`Chuyển 3tr\` -> \`Cập nhật số dư\`) được xử lý đúng trình tự, cần đặt **\`account_id\` hoặc \`user_id\` làm Message Key**. Kafka sẽ hash key đó để đẩy toàn bộ sự kiện của cùng user vào cùng một Partition.
+* **Rủi ro cần lưu ý (Hot Partition):** Nếu một tài khoản merchant lớn phát sinh lượng giao dịch đột biến, Partition chứa key đó dễ bị nghẽn (consumer lag). Cách xử lý thường là tách riêng luồng cho merchant lớn, dùng composite key (nếu nghiệp vụ không yêu cầu thứ tự tuyệt đối), hoặc tăng tài nguyên xử lý bất đồng bộ.`,
+      },
+      {
+        question: 'Phân biệt At-most-once, At-least-once, Exactly-once. Trong thực tế, dự án thanh toán/thông báo thường chọn cơ chế nào?',
+        answer: `* **At-most-once:** Commit offset trước khi xử lý logic. Nếu consumer crash giữa chừng, message bị mất — chỉ phù hợp với log/metrics không quan trọng.
+* **At-least-once (Phổ biến nhất):** Xử lý xong logic rồi mới **manual commit offset**. Nếu consumer crash đúng lúc vừa xử lý xong nhưng chưa kịp commit, lần chạy lại message đó sẽ bị đọc lại (trùng lặp).
+* **Exactly-once (EOS):** Kafka hỗ trợ thông qua Idempotent Producer (\`enable.idempotence=true\`) và Kafka Transactions. Tuy nhiên, EOS gốc của Kafka chủ yếu hiệu quả trọn vẹn trong phạm vi Kafka-to-Kafka (như Kafka Streams); khi tương tác với hệ thống ngoài (DB, cổng thanh toán, SMS), chi phí đồng bộ cao và khó đảm bảo hoàn toàn.
+* **Cách làm thực tế chuẩn mực:** Dùng **\`At-least-once\` kết hợp với Idempotent Consumer**. Consumer lưu \`event_id\` (với ràng buộc \`UNIQUE\` trong PostgreSQL hoặc kiểm tra qua Redis) để nếu nhận trùng message thì bỏ qua an toàn, không cộng/trừ tiền hoặc gửi thông báo hai lần.`,
+      },
+      {
+        question: 'Khi Consumer gặp một message bị lỗi dữ liệu (Poison Pill) hoặc lỗi tạm thời (DB timeout), bạn xử lý thế nào để không làm tắc cả Partition?',
+        answer: `* **Phân loại lỗi:**
+  * *Lỗi tạm thời (Transient error):* Lỗi mạng, DB quá tải, API bên thứ ba timeout -> áp dụng **Retry có backoff** (hoặc đẩy sang các Retry Topic riêng như \`retry-5s\`, \`retry-1m\` để không chặn các message hợp lệ phía sau trong Partition chính).
+  * *Lỗi vĩnh viễn (Non-retryable / Poison Pill):* Sai schema JSON, dữ liệu không hợp lệ -> retry bao nhiêu lần cũng fail.
+* **Dead Letter Queue (DLQ):** Sau số lần retry giới hạn (thường 3–5 lần) mà vẫn thất bại, đẩy message kèm stack trace và metadata lỗi sang một Topic riêng là **DLQ** rồi commit offset để Partition chính tiếp tục chạy. Đồng thời gắn cảnh báo (Prometheus/Alertmanager) để đội vận hành kiểm tra và replay lại khi đã sửa lỗi.`,
+      },
+      {
+        replaces: ['What is the difference between Kafka and Redis Pub/Sub?'],
+        questionVi: 'Tại sao trong dự án CFD WebTrade bạn dùng cả Kafka lẫn Redis Pub/Sub mà không gộp dùng một thứ thôi?',
+        answerVi: `So sánh nhanh hai công cụ để thấy rõ vai trò bổ trợ:
+
+| Tiêu chí | Kafka | Redis Pub/Sub |
+| --- | --- | --- |
+| **Lưu trữ (Persistence)** | Lưu trên đĩa theo thời gian cấu hình, hỗ trợ replay lại sự kiện cũ | **Fire-and-forget** (chỉ giữ trong RAM, không có subscriber lúc gửi là mất tin) |
+| **Độ trễ** | Thấp (vài ms đến chục ms) | Cực thấp (dưới 1 ms) |
+| **Use case phù hợp** | Backbone sự kiện tài chính quan trọng (MT5/CRM -> lưu DB, audit, analytics) | Làm backplane đồng bộ tin nhắn tức thời giữa nhiều instance WebSocket/Socket.IO |
+
+* **Kết hợp thực tế:** Kafka đảm bảo sự kiện từ MT5/CRM không bị mất và được ghi bền vững vào PostgreSQL; sau đó Redis Pub/Sub chỉ làm nhiệm vụ nhẹ và cực nhanh là broadcast tín hiệu tới đúng server Socket.IO đang giữ kết nối của user. Nếu user đang offline và lỡ gói Pub/Sub, khi online lại họ vẫn thấy đầy đủ thông báo từ PostgreSQL qua REST API. *(Ghi chú thêm: nếu cần lưu trữ nhẹ và consumer group ngay trong Redis mà chưa muốn dựng Kafka, có thể cân nhắc **Redis Streams**).*`,
+        questionEn: 'Why did you use both Kafka and Redis Pub/Sub in the CFD WebTrade project instead of combining them into one?',
+        answerEn: `Comparing the two tools highlights their complementary roles:
+
+| Criteria | Kafka | Redis Pub/Sub |
+| --- | --- | --- |
+| **Persistence** | Disk-backed with configurable retention, supports replaying historical events | **Fire-and-forget** (in-memory only; messages are dropped if no subscriber is connected) |
+| **Latency** | Low (several ms to tens of ms) | Ultra-low (sub-millisecond) |
+| **Best Use Case** | Reliable backbone for critical financial events (MT5/CRM -> DB persistence, audit, analytics) | Lightweight backplane for real-time message fan-out across multiple WebSocket/Socket.IO instances |
+
+* **Real-world combination:** Kafka guarantees that events from MT5/CRM are never lost and are durably persisted into PostgreSQL; Redis Pub/Sub then handles the fast, lightweight task of broadcasting real-time signals to the exact Socket.IO server holding the user's connection. If a user is offline and misses a Pub/Sub packet, they still see all notifications from PostgreSQL via REST API once back online. *(Note: if lightweight persistence and consumer groups are needed inside Redis without standing up Kafka, **Redis Streams** is an alternative).*`,
+      },
+      {
+        question: 'Trình bày 3 sự cố kinh điển của Cache (Penetration, Breakdown, Avalanche) và cách phòng tránh.',
+        answer: `* **Cache Penetration (Xuyên thủng cache):** Lượng lớn request hỏi dữ liệu **không tồn tại** trong cả Cache lẫn DB (ví dụ user ID âm/giả mạo khi bị tấn công), khiến mọi request đều đánh thẳng xuống DB.
+  * *Cách xử lý:* Validate input ngay ở tầng API; cache cả kết quả rỗng (\`NULL\`) với TTL ngắn (ví dụ 30–60 giây); hoặc dùng **Bloom Filter** chặn key không tồn tại trước khi chạm vào DB.
+* **Cache Breakdown / Stampede (Sụp đổ một Hot Key):** Một key cực nóng (ví dụ tỷ giá vàng/USD hoặc cấu hình flash sale Loyalty) vừa hết hạn TTL đúng lúc có hàng nghìn request đồng thời đổ vào, tất cả cùng cache miss và lao xuống DB.
+  * *Cách xử lý:* Dùng **Mutex Lock** (chỉ cho 1 request xuống DB lấy dữ liệu và nạp lại cache, các request khác chờ hoặc đọc bản cũ), hoặc làm mới cache bất đồng bộ trước khi hết hạn (logical expiration).
+* **Cache Avalanche (Tuyết lở cache):** Hàng loạt key hết hạn cùng một thời điểm (hoặc node Redis bị sập), tạo sóng tải khổng lồ đánh sập DB.
+  * *Cách xử lý:* Thêm **random jitter** vào TTL (ví dụ \`300s + random(0..60s)\`) để key hết hạn rải rác; triển khai Redis HA (Sentinel hoặc Cluster) và gắn Circuit Breaker bảo vệ DB.`,
+      },
+      {
+        question: 'Làm sao dùng Redis để xây dựng Distributed Lock chống rút tiền đồng thời? Những "cái bẫy" nào cần tránh?',
+        answer: `* **Cơ chế cơ bản:** Dùng lệnh nguyên tử (atomic):
+  \`SET lock:wallet:{userId} {unique_request_id} NX PX 10000\`
+  (\`NX\` chỉ tạo nếu key chưa tồn tại; \`PX\` đặt TTL để tránh deadlock nếu service giữ khóa bị crash).
+* **Giải phóng khóa an toàn:** Không dùng \`DEL\` đơn thuần vì nếu Process A chạy quá TTL khiến khóa tự hết hạn và Process B đã lấy được khóa mới, Process A chạy xong mà gọi \`DEL\` sẽ **xóa nhầm khóa của Process B**. Phải dùng **Lua Script** để kiểm tra đúng \`unique_request_id\` của mình rồi mới xóa (đảm bảo tính atomic trong Redis).
+* **Giới hạn của Redis Lock trong Fintech:** Redis Lock rất tốt để tối ưu hiệu năng và giảm tranh chấp, nhưng không nên là chốt chặn duy nhất cho dữ liệu tiền tệ (vì vẫn có rủi ro mất khóa khi Redis failover bất đồng bộ hoặc app bị dừng lâu do GC pause). Với giao dịch tài chính, **Database Transaction kèm Row Lock (\`SELECT ... FOR UPDATE\`) hoặc Optimistic Lock (\`version\`) + Idempotency Key** vẫn phải là lớp bảo vệ cuối cùng.`,
+      },
+      {
+        question: 'Khi dùng Redis cho cả Cache, Session và Rate Limiting, bạn cấu hình Memory Eviction và Persistence thế nào?',
+        answer: `* **Tách biệt mục đích sử dụng:** Không nên để chung một instance/cấu hình cho dữ liệu Cache (mất có thể tải lại) và Session/Queue (mất là hỏng trải nghiệm).
+* **Eviction Policy:** Với Cache thuần túy thường dùng \`allkeys-lru\` hoặc \`allkeys-lfu\` để đẩy key ít dùng khi đầy RAM. Với Session/Lock nên dùng \`noeviction\` (hoặc đặt TTL rõ ràng với \`volatile-lru\`) để Redis không âm thầm xóa mất khóa đang hoạt động.
+* **Persistence (RDB vs AOF):**
+  * **RDB (Snapshot):** Lưu ảnh chụp định kỳ — file gọn, khôi phục nhanh nhưng có thể mất dữ liệu phát sinh giữa hai lần snapshot.
+  * **AOF (Append-Only File):** Ghi lại từng lệnh thay đổi — an toàn dữ liệu cao hơn (thường cấu hình \`appendfsync everysec\`, rủi ro tối đa mất khoảng 1 giây dữ liệu) nhưng tốn I/O và dung lượng lớn hơn. Production thường bật kết hợp cả hai (hybrid RDB + AOF).`,
+      },
+      {
+        question: 'Giải thích luồng Event-Driven Notification trong CV của bạn (Kafka -> FastStream -> PostgreSQL -> Redis -> Socket.IO). Tại sao cần Redis Pub/Sub?',
+        answer: `* **Luồng dữ liệu:** Khi có sự kiện phát sinh từ hệ thống giao dịch (MT5/CRM), message được đẩy vào **Kafka**. Service Python dùng **FastStream** để consume event đó, map tài khoản giao dịch với user trong **PostgreSQL**, lưu thông báo xuống DB (để user xem lại lịch sử, đánh dấu đã đọc qua REST API có phân trang/lọc), rồi đẩy thông báo real-time tới đúng room của user qua **Socket.IO**.
+* **Tại sao cần Redis Pub/Sub?** Khi backend Socket.IO chạy nhiều instance (scale ngang), User A có thể đang kết nối vào Server 1 nhưng sự kiện lại được xử lý ở Server 2. **Redis Pub/Sub** đóng vai trò làm adapter trung gian để Server 2 phát tin sang Server 1, đảm bảo User A vẫn nhận được thông báo ngay lập tức.`,
+      },
+    ],
+  },
+  {
+    name: 'Kubernetes (K8s)',
+    category: 'DevOps',
+    notes:
+      'Vận hành & High Availability trên K8s: HTTP request lifecycle (Ingress/Service/Pod), Startup/Readiness/Liveness Probes & Graceful Shutdown, CPU/Memory Requests vs Limits & HPA, Deployment vs StatefulSet. Mẹo: nêu rõ nguyên lý nắm chắc và phần tinh chỉnh hạ tầng sâu (CNI/JVM/DBA) thường phối hợp với team DevOps/SRE.',
+    questions: [
+      {
+        question: 'Mô tả đường đi của một HTTP Request từ trình duyệt người dùng đến đúng Container bên trong Pod trên K8s.',
+        answer: `1. Người dùng gửi request tới domain (ví dụ \`api.bank.vn\`), DNS phân giải về IP của **External Load Balancer** (Cloud LB hoặc HAProxy/Nginx).
+2. Load Balancer đẩy traffic vào **Ingress Controller** (như Nginx Ingress / Envoy Gateway) chạy trong cluster.
+3. **Ingress** đọc quy tắc định tuyến (Host/Path routing, TLS termination) và xác định đích đến là một **Kubernetes Service** (thường là \`ClusterIP\`).
+4. **Service** không tự proxy mà cung cấp một IP ảo ổn định; thực tế \`kube-proxy\` (dùng iptables/IPVS) hoặc CNI (như Cilium) kết hợp với **EndpointSlice** sẽ cân bằng tải và chuyển gói tin trực tiếp tới IP thực của một **Pod** đang ở trạng thái \`Ready\`.
+5. *Phân biệt nhanh Service:* \`ClusterIP\` (chỉ gọi nội bộ trong cluster), \`NodePort\` (mở cổng tĩnh 30000–32767 trên mọi Node, ít dùng trực tiếp ở prod), \`LoadBalancer\` (tích hợp tạo LB ngoài trên cloud).`,
+      },
+      {
+        question: 'Phân biệt Startup, Readiness và Liveness Probe. Tại sao Graceful Shutdown cực kỳ quan trọng khi deploy ứng dụng thanh toán/WebSocket?',
+        answer: `* **3 loại Probe:**
+  * **Startup Probe:** Kiểm tra xem app khởi động xong chưa (rất hữu ích cho service Java/Spring Boot khởi động chậm, tránh bị Liveness giết sớm).
+  * **Readiness Probe:** Kiểm tra Pod đã sẵn sàng nhận traffic chưa. Nếu fail, K8s **gỡ Pod ra khỏi Service Endpoints** (ngừng đẩy request mới vào) nhưng **không restart Pod**.
+  * **Liveness Probe:** Kiểm tra app còn sống hay bị treo/deadlock. Nếu fail, K8s sẽ **kill và restart Container**. *(Lỗi hay gặp: cho Liveness probe kiểm tra kết nối DB — khi DB chập chờn 5 giây, toàn bộ Pod bị restart dây chuyền làm sập hệ thống).*
+* **Graceful Shutdown (Zero-Downtime Rolling Update):** Khi K8s tắt một Pod cũ, có hai việc diễn ra song song: gỡ IP Pod khỏi EndpointSlice và gửi tín hiệu \`SIGTERM\` vào container. Vì việc cập nhật routing giữa các node có độ trễ nhỏ (vài giây), nếu app tắt ngay khi nhận \`SIGTERM\`, các request đang bay tới sẽ nhận lỗi \`502/504\`.
+  * *Cách làm chuẩn:* Thêm \`preStop\` hook ngủ vài giây (ví dụ \`sleep 5\`) để hệ thống mạng kịp ngừng gửi traffic mới, đồng thời trong code Python/Node.js bắt tín hiệu \`SIGTERM\` để ngừng nhận kết nối mới, chờ xử lý nốt các request thanh toán đang dang dở (trong hạn \`terminationGracePeriodSeconds\`) rồi mới đóng kết nối DB/Kafka và thoát.`,
+      },
+      {
+        question: 'Requests và Limits của CPU/Memory trên K8s khác nhau thế nào? Chuyện gì xảy ra khi vượt quá mỗi loại?',
+        answer: `* **Requests:** Tài nguyên tối thiểu được đảm bảo để **kube-scheduler** quyết định đặt Pod lên Node nào còn đủ chỗ trống.
+* **Limits:** Mức trần tối đa Container được phép tiêu thụ.
+* **Khi vượt Limits:**
+  * **Vượt CPU Limit:** CPU là tài nguyên nén được (compressible) -> Container bị **CPU Throttling** (chạy chậm lại, tăng latency p95/p99) nhưng không bị giết.
+  * **Vượt Memory Limit:** RAM không nén được -> Linux kernel sẽ kích hoạt OOM Killer giết ngay container với trạng thái **\`OOMKilled\` (Exit Code 137)** và restart lại.
+* **Liên hệ HPA (Horizontal Pod Autoscaler):** HPA tính toán tỷ lệ sử dụng dựa trên \`Requests\` (ví dụ scale thêm Pod khi CPU trung bình vượt 70% của \`requests.cpu\`), nên nếu quên khai báo \`requests\`, HPA sẽ không hoạt động.`,
+      },
+      {
+        question: 'Khi nào dùng Deployment và khi nào dùng StatefulSet? Có nên tự chạy Database/Kafka trên K8s không?',
+        answer: `* **Deployment:** Dành cho ứng dụng **Stateless** (Frontend, API FastAPI/Node.js, Kafka Consumer). Các Pod có thể hoán đổi lẫn nhau, tên sinh ngẫu nhiên, scale lên xuống tự do.
+* **StatefulSet:** Dành cho ứng dụng **Stateful** cần định danh mạng cố định (\`pod-0\`, \`pod-1\`), thứ tự khởi động/tắt tuần tự và ổ đĩa lưu trữ riêng biệt gắn theo từng Pod (\`PersistentVolumeClaim\`).
+* **Góc nhìn thực tế:** Với môi trường học tập/dev (như dùng \`kind\` trong WorkPulse), chạy DB/Kafka trên K8s rất tiện để đồng bộ môi trường. Nhưng ở production ngân hàng/Fintech, các team thường ưu tiên **Managed Services** (RDS, MSK/Confluent) hoặc cluster vật lý/VM tách riêng, trừ khi có đội SRE mạnh vận hành bằng **Kubernetes Operator** chuyên dụng (như Strimzi cho Kafka, CloudNativePG cho PostgreSQL), vì xử lý backup, failover và disk I/O trên K8s có độ phức tạp vận hành cao.`,
       },
     ],
   },
@@ -1506,16 +1665,20 @@ I also used assertions to verify the application behavior and make sure the test
       'Nhóm câu hỏi tạo lợi thế cho lĩnh vực Fintech (payment, e-wallet, KYC, trading — rất sát với sản phẩm của Jits Innovation Labs). Lưu ý: kiến thức ACID / Database Transaction đã được phủ trong chủ đề Database.',
     questions: [
       {
-        question: 'How would you prevent duplicate payment transactions?',
-        answer: `On the frontend, I would disable the payment button while a request is being processed.
+        replaces: ['How would you prevent duplicate payment transactions?'],
+        upgradeVersion: '7',
+        questionVi: 'Trong hệ thống Thanh toán / Ví điện tử, làm sao ngăn chặn lỗi trừ tiền 2 lần khi mạng chập chờn?',
+        answerVi: `Cần phối hợp đồng bộ cả Frontend, Backend và Database:
 
-However, frontend validation alone is not enough.
+* **Phía Frontend:** Khóa nút xác nhận ngay sau lần bấm đầu tiên, chặn double-click và sinh ra một mã giao dịch duy nhất (\`Idempotency-Key\`, dạng UUID) cho mỗi phiên thao tác thanh toán.
+* **Phía Backend:** Lưu lại \`Idempotency-Key\` (trong Redis/PostgreSQL với ràng buộc \`UNIQUE\`). Nếu client bị timeout và retry gửi lại đúng request kèm key cũ, server nhận ra key đã tồn tại/đang xử lý và trả về kết quả của lần xử lý đầu tiên thay vì thực hiện trừ tiền lần thứ hai.
+* **Ở tầng Database:** Dùng Transaction và khóa dòng dữ liệu phù hợp (Pessimistic Lock \`SELECT ... FOR UPDATE\` hoặc Optimistic Locking theo \`version\`) để tránh **race condition** khi hai request rút tiền đến cùng một mili-giây.`,
+        questionEn: 'How would you prevent duplicate payment transactions (double-charging) on an unstable network?',
+        answerEn: `It requires coordinated safeguards across Frontend, Backend, and Database layers:
 
-The backend should implement idempotency using a unique idempotency key for each payment operation.
-
-This ensures that repeated requests do not create duplicate transactions.
-
-We should also handle network timeouts carefully because a transaction may have succeeded even if the frontend did not receive the response.`,
+* **Frontend:** Disable the confirm button immediately after the first click to block double-submits, and generate a unique \`Idempotency-Key\` (UUID) per payment attempt.
+* **Backend:** Persist the \`Idempotency-Key\` (in Redis/PostgreSQL with a \`UNIQUE\` constraint). If the client times out and retries the same request with the same key, the server recognizes it and returns the original result instead of charging the user twice.
+* **Database:** Wrap balance updates in an ACID Transaction using appropriate row locking (Pessimistic Lock \`SELECT ... FOR UPDATE\` or Optimistic Locking via \`version\`) to prevent **race conditions** when concurrent withdrawal requests arrive in the same millisecond.`,
       },
       {
         question: 'What would you do if a payment request timed out?',
@@ -1603,6 +1766,70 @@ From a frontend perspective, both systems require clear workflows, accurate data
     ],
   },
   {
+    name: 'System Design (Fintech & Banking)',
+    category: 'System Design',
+    notes:
+      'Khung trả lời System Design 4 bước: 1. Làm rõ yêu cầu & quy mô -> 2. Thiết kế kiến trúc tổng thể -> 3. Đào sâu điểm nghẽn/rủi ro cốt lõi -> 4. Scale & Giám sát. Mẹo: nếu xoáy sâu vào phần thuần SRE/DBA (JVM Kafka, CNI, sharding hàng tỷ dòng), nêu nguyên lý nắm được và nói rõ phần tinh chỉnh sâu phối hợp với team DevOps/Backend Senior.',
+    questions: [
+      {
+        question: 'Thiết kế hệ thống Ví điện tử / Chuyển tiền nội bộ (Internal Transfer) đảm bảo không bao giờ lệch sổ',
+        answer: `* **Yêu cầu cốt lõi:** Consistency cao (ACID), không trừ tiền 2 lần, không âm số dư, có dấu vết kiểm toán (audit trail) không thể sửa xóa.
+* **Mô hình dữ liệu (Double-Entry Ledger — Kế toán bút toán kép):**
+  * Thay vì chỉ cập nhật cột \`balance = balance - amount\` (rất khó đối soát khi có sự cố), mọi giao dịch đều sinh ra **2 bản ghi bất biến (append-only)** trong bảng \`ledger_entries\`: một dòng \`DEBIT\` (ghi nợ ví A) và một dòng \`CREDIT\` (ghi có ví B) gắn chung một \`transaction_id\`, tổng biến động toàn hệ thống luôn bằng 0.
+  * Bảng \`wallets\` lưu \`balance\` hiện tại kèm cột \`version\` để truy vấn số dư nhanh, và được cập nhật trong cùng một DB Transaction với bảng \`ledger_entries\`.
+* **Xử lý Concurrency & Deadlock:**
+  * Chặn double submit bằng **\`Idempotency-Key\`** (lưu ở bảng \`idempotency_keys\` với khóa \`UNIQUE\`).
+  * Khi khóa 2 ví cùng lúc trong một transaction (\`SELECT ... FOR UPDATE\`), **luôn sắp xếp khóa theo thứ tự \`wallet_id\` tăng dần** (\`min(A, B)\` trước, \`max(A, B)\` sau) để triệt tiêu hoàn toàn nguy cơ Deadlock khi A chuyển cho B và B đồng thời chuyển cho A.
+* **Kiến trúc bất đồng bộ sau giao dịch:** Sau khi commit DB thành công, dùng **Transactional Outbox -> Kafka** để đẩy sự kiện cho các dịch vụ phụ: gửi thông báo biến động số dư, cộng điểm Loyalty, kiểm tra chống gian lận (Fraud Detection), và đổ dữ liệu sang ClickHouse/Data Warehouse để làm báo cáo đối soát cuối ngày (Reconciliation).`,
+      },
+      {
+        question: 'Thiết kế hệ thống Notification đa kênh Real-time (In-app, Push Mobile, SMS/Email) chịu tải cao',
+        answer: `* **Bài toán:** Khi có biến động số dư (ưu tiên cực cao, phải gửi ngay trong vài giây) hoặc chiến dịch khuyến mãi Loyalty gửi cho 1 triệu user cùng lúc (khối lượng lớn nhưng chấp nhận trễ vài phút).
+* **Kiến trúc đề xuất:**
+  1. **Notification Gateway/API:** Nhận yêu cầu gửi tin, kiểm tra sở thích của user (User Preferences — user có tắt thông báo marketing không) và validate template.
+  2. **Tách Priority Queues trên Kafka:** **Không bao giờ** đẩy tin OTP/biến động số dư chung Topic với tin quảng cáo Loyalty. Tách riêng \`notif-high-priority\` (OTP, giao dịch) và \`notif-low-priority\` (marketing) với Consumer Group và lượng tài nguyên riêng để chiến dịch lớn không làm chậm OTP.
+  3. **Worker theo từng kênh (Channel Workers):**
+     * *In-app:* Lưu vào PostgreSQL (phân vùng bảng theo tháng để tránh phình to) -> đẩy qua **Redis Pub/Sub -> Socket.IO Gateway** tới thiết bị đang online.
+     * *Push/SMS/Email:* Gọi FCM/APNs, nhà mạng SMS hoặc SES; tích hợp cơ chế **Fallback** (nếu nhà cung cấp SMS chính lỗi/chậm, tự động chuyển sang nhà cung cấp dự phòng) và **Rate Limiting** để không bị vendor chặn.
+  4. **Deduplication & Tracking:** Dùng \`notification_id\` chống gửi lặp; lưu trạng thái (\`PENDING\`, \`SENT\`, \`FAILED\`, \`READ\`) để tra cứu và hỗ trợ chăm sóc khách hàng.`,
+      },
+      {
+        question: 'Thiết kế Rate Limiter bảo vệ API Thanh toán và gửi OTP',
+        answer: `* **Yêu cầu:** Chặn spam gửi OTP (gây tốn tiền SMS) và chặn brute-force mật khẩu/PIN, chạy phân tán trên nhiều instance backend với độ trễ cực thấp.
+* **Thuật toán phù hợp:**
+  * **Token Bucket** (phổ biến cho API chung): Cho phép bùng nổ nhẹ (burst) trong ngưỡng an toàn nhưng giữ tốc độ trung bình ổn định.
+  * **Sliding Window Counter / Log** (phù hợp cho OTP/Đăng nhập): Chính xác hơn Fixed Window vì tránh được lỗ hổng "gấp đôi lưu lượng tại ranh giới phút" (ví dụ gửi 5 request ở giây 59 và 5 request ở giây 01).
+* **Triển khai thực tế:** Đặt Rate Limiter ở tầng **API Gateway** (hoặc middleware backend) dùng **Redis + Lua Script** để thao tác đọc-kiểm tra-tăng biến đếm diễn ra nguyên tử (atomic), tránh race condition khi nhiều request đến cùng lúc.
+* **Key phân tầng:** Giới hạn kết hợp theo nhiều chiều — theo \`user_id\` (tối đa 3 OTP / 5 phút), theo \`phone_number\`, và theo \`IP\` (cẩn thận không chặn quá gắt IP chung của văn phòng/4G NAT). Khi vượt ngưỡng, trả về mã \`429 Too Many Requests\` kèm header \`Retry-After\`.`,
+      },
+      {
+        replaces: ['What is multi-tenancy?'],
+        questionVi: 'Thiết kế kiến trúc Multi-tenant cho sản phẩm triển khai tới nhiều Ngân hàng / Đối tác',
+        answerVi: `(Rất sát bài toán triển khai sản phẩm cho nhiều khách hàng của JITS và kinh nghiệm tenant isolation trong dự án WorkPulse).
+
+Có 3 mô hình cô lập dữ liệu chính, việc chọn mô hình nào phụ thuộc vào mức độ tuân thủ pháp lý (compliance) và chi phí:
+
+| Mô hình | Cách tổ chức | Ưu điểm | Nhược điểm | Phù hợp với |
+| --- | --- | --- | --- | --- |
+| **Pool (Shared DB, Shared Schema)** | Dùng chung bảng, phân tách bằng cột \`tenant_id\` | Chi phí rẻ nhất, dễ nâng cấp schema đồng loạt | Nguy cơ rò rỉ dữ liệu nếu dev quên \`WHERE tenant_id = ?\`; hiệu ứng "noisy neighbor" | SaaS vừa/nhỏ, các đối tác Loyalty tiêu chuẩn |
+| **Bridge (Shared DB, Separate Schema)** | Chung server DB nhưng mỗi đối tác một Schema riêng | Cô lập logic tốt hơn, dễ backup/restore từng tenant | Khó migrate schema khi có hàng trăm tenant | Đối tác doanh nghiệp tầm trung |
+| **Silo (Separate DB / Dedicated Cluster)** | Mỗi ngân hàng một DB (thậm chí cluster) riêng hoàn toàn | Bảo mật và tuân thủ pháp lý cao nhất, không ảnh hưởng chéo hiệu năng | Chi phí hạ tầng và vận hành cao nhất | **Ngân hàng lớn, Core Banking, Ví điện tử** |
+
+* **Kỹ thuật chống rò rỉ dữ liệu (khi dùng Pool/Bridge):** Không tin tưởng việc dev tự viết tay \`WHERE tenant_id\` ở mọi query. Thay vào đó, trích xuất \`tenant_id\` từ JWT/Session ở tầng middleware, đưa vào request context, và ép lọc tự động ở tầng ORM/Repository kết hợp **PostgreSQL Row-Level Security (RLS)** cùng cơ chế **PII-safe logging & Audit Trail**.`,
+        questionEn: 'Design a Multi-tenant architecture for a product deployed to multiple banks and partners.',
+        answerEn: `There are three primary data-isolation models; the choice depends on regulatory compliance requirements and cost:
+
+| Model | Organization | Pros | Cons | Best Fit |
+| --- | --- | --- | --- | --- |
+| **Pool (Shared DB, Shared Schema)** | Shared tables partitioned by a \`tenant_id\` column | Lowest cost, easiest schema upgrades across tenants | Risk of data leakage if devs miss \`WHERE tenant_id = ?\`; noisy-neighbor contention | SMB SaaS, standard Loyalty partners |
+| **Bridge (Shared DB, Separate Schema)** | Shared DB server with one dedicated schema per partner | Stronger logical isolation, easier per-tenant backup/restore | Harder to run migrations across hundreds of schemas | Mid-market enterprise partners |
+| **Silo (Separate DB / Dedicated Cluster)** | Completely separate database (or cluster) per bank | Highest security and regulatory compliance, zero cross-tenant performance impact | Highest infrastructure and operational cost | **Major banks, Core Banking, E-Wallets** |
+
+* **Data-leakage prevention (for Pool/Bridge):** Never rely on developers manually writing \`WHERE tenant_id = ?\` in every query. Instead, extract \`tenant_id\` from the verified JWT/session in middleware, store it in the request context, and enforce automatic filtering at the ORM/Repository layer combined with **PostgreSQL Row-Level Security (RLS)**, plus **PII-safe logging & Audit Trail**.`,
+      },
+    ],
+  },
+  {
     name: 'WorkPulse – Personal Project & System Design',
     category: 'Backend',
     notes:
@@ -1623,18 +1850,19 @@ I also explore event-driven architecture using Kafka, Redis, and the transaction
 This project helps me understand how to design a larger application with multiple business domains and how frontend, backend, databases, and messaging systems work together.`,
       },
       {
-        question: 'What is the Transactional Outbox Pattern?',
-        answer: `The Transactional Outbox Pattern helps solve the problem of keeping database updates and event publishing consistent.
-
-For example, when a user creates a leave request, the system needs to save the request in the database and publish an event to Kafka.
-
-If the database transaction succeeds but Kafka publishing fails, the event may be lost.
-
-With the transactional outbox pattern, we save both the business data and the event record in the same database transaction.
-
-A background worker then reads unpublished events from the outbox table and publishes them to Kafka.
-
-This reduces the risk of losing events after a successful database transaction.`,
+        replaces: ['What is the Transactional Outbox Pattern?'],
+        questionVi: 'Tại sao trong dự án WorkPulse bạn lại dùng Transactional Outbox kết hợp Debezium CDC thay vì ghi DB xong rồi gọi `kafka.send()` luôn?',
+        answerVi: `* **Vấn đề Dual-Write:** Database và Kafka là hai hệ thống phân tán độc lập, không nằm chung một ACID transaction. Nếu bạn ghi giao dịch vào PostgreSQL thành công rồi mới gọi \`kafka.send()\`, sẽ có 2 kịch bản hỏng dữ liệu:
+  1. App crash sau khi commit DB nhưng trước khi gửi Kafka -> dữ liệu đã lưu nhưng sự kiện bị mất (bên nhận không biết có giao dịch).
+  2. Gửi Kafka trước rồi mới commit DB, nhưng DB bị rollback -> sự kiện "ma" được phát đi cho một giao dịch không hề tồn tại.
+* **Giải pháp Transactional Outbox:** Ghi dữ liệu nghiệp vụ và bản ghi sự kiện (vào bảng \`outbox_events\`) trong **cùng một PostgreSQL Transaction** — hoặc cả hai cùng thành công, hoặc cùng rollback.
+* **Vai trò của Debezium CDC:** Thay vì viết cronjob polling bảng \`outbox_events\` liên tục (gây tải DB và độ trễ cao), Debezium đọc trực tiếp **WAL (Write-Ahead Log)** của PostgreSQL và đẩy sự kiện sang Kafka gần như real-time, giảm áp lực query lên DB chính.`,
+        questionEn: 'Why did you use Transactional Outbox with Debezium CDC in WorkPulse instead of calling `kafka.send()` right after writing to the DB?',
+        answerEn: `* **The Dual-Write Problem:** The database and Kafka are independent distributed systems that do not share a single ACID transaction. Calling \`kafka.send()\` after writing to PostgreSQL introduces two failure modes:
+  1. The app crashes after committing to the DB but before publishing to Kafka -> data is persisted, but the event is lost (downstream consumers never learn about it).
+  2. Publishing to Kafka before committing to the DB, followed by a DB rollback -> a "phantom" event is emitted for a transaction that never existed.
+* **Transactional Outbox Solution:** Persist both the business record and the event record (in an \`outbox_events\` table) within the **same PostgreSQL transaction** — either both commit or both roll back.
+* **Role of Debezium CDC:** Instead of polling \`outbox_events\` with a cron job (which adds DB load and latency), Debezium tails PostgreSQL's **WAL (Write-Ahead Log)** directly and streams events to Kafka in near real-time without putting query pressure on the primary database.`,
       },
       {
         question: 'What is Debezium?',
@@ -1645,20 +1873,6 @@ It monitors database changes using transaction logs and publishes those changes 
 For example, when attendance data changes in PostgreSQL, Debezium can capture that change and send it to an analytics pipeline.
 
 This helps synchronize data between transactional systems and analytical systems.`,
-      },
-      {
-        question: 'What is multi-tenancy?',
-        answer: `Multi-tenancy is an architecture where one application serves multiple organizations or customers.
-
-Each organization is called a tenant.
-
-One common approach is to use a tenant_id column in database tables.
-
-When a user requests data, the backend identifies the tenant from the authenticated session and ensures that queries are restricted to that tenant.
-
-We should never rely only on a tenant_id sent directly from the frontend because users could modify it.
-
-We can also use role-based access control and database-level security to improve isolation.`,
       },
       {
         question: 'What does p95 latency below 300 milliseconds mean?',
@@ -1675,8 +1889,10 @@ When reporting performance, we should also mention the testing environment, work
   {
     name: 'AI Interview: Intro, Experience & Fit',
     category: 'AI Interview',
-    notes: `Định vị: Frontend-focused Fullstack Developer (Vue 3, Nuxt 3, React, TypeScript + kinh nghiệm thực tế Python/FastAPI, PostgreSQL, Redis).
-Cách trả lời: 40–60 giây/câu (60–90 giây cho câu dự án), luôn gắn ví dụ thực tế (CFD WebTrade, Client Portal, Trading Terminal), trung thực về phạm vi đã làm và nêu rõ WorkPulse là personal project.
+    notes: `Định vị chiến lược từ CV:
+- Lợi thế lớn nhất: Kinh nghiệm CFD WebTrade (Client Portal có ví điện tử/nạp rút, KYC, bảo mật, báo cáo và real-time) khớp rất sát với domain thanh toán, ví điện tử, Mobile Banking và Digital Lending của JITS Innovation Labs.
+- Rủi ro cần phòng: CV liệt kê nhiều từ khóa Backend/hệ thống (FastAPI, Kafka, FastStream, Redis Pub/Sub, Debezium CDC, Outbox, K8s). Phải chủ động định vị rõ từ đầu: thế mạnh cốt lõi gần 4 năm là Frontend (React/Next.js, Vue 3/Nuxt 3, TypeScript); còn Python/FastAPI và event-driven là mảng đã trực tiếp tham gia ở mức tính năng cụ thể (TriPlayZ notification pipeline) và tự xây dựng qua personal project WorkPulse.
+- Thời lượng: 40–60 giây/câu (60–90 giây cho câu dự án).
 Câu nối tiếng Anh hữu ích:
 - Cần thời gian suy nghĩ: "Let me think about that for a moment."
 - Đưa ví dụ: "Let me give you a practical example from my previous project."
@@ -1684,25 +1900,18 @@ Câu nối tiếng Anh hữu ích:
 - Chưa làm production: "I haven't implemented this in a production environment yet, but I understand the basic concepts."`,
     questions: [
       {
-        question: 'Tell me about yourself.',
-        answer: `Hello, my name is Nguyen Khoi Nguyen.
+        upgradeVersion: '7',
+        questionVi: 'Hãy giới thiệu về bản thân bạn.',
+        answerVi: `"Em là Trần Khôi Nguyên, tốt nghiệp CNTT tại ĐH Giao thông Vận tải. Em có gần 4 năm kinh nghiệm làm Software Developer, trong đó thế mạnh cốt lõi là phát triển ứng dụng web với React/Next.js, Vue 3/Nuxt 3 và TypeScript.
 
-I am a Software Developer with nearly four years of experience in web development.
+Gần đây nhất ở TriPlayZ, em tham gia phát triển hệ thống giao dịch tài chính CFD WebTrade — trực tiếp phụ trách các luồng nhạy cảm như xác thực, KYC, quản lý ví/nạp rút, biểu đồ real-time qua Socket.IO và viết test E2E bằng Playwright. Trước đó ở Lotus, em làm Frontend cho nền tảng cộng đồng hơn 1.000 người dùng và tối ưu caching giúp giảm 50% lượng API dư thừa.
 
-My main strength is frontend development, especially Vue 3, Nuxt 3, React, and TypeScript.
-
-In my previous projects, I worked on different web applications, including a community management platform and a CFD trading platform.
-
-In my most recent project, I worked on a Client Portal using Nuxt 3 and a Trading Terminal using React. My responsibilities included authentication, account management, wallet and payment features, KYC verification, API integration, and real-time data handling.
-
-Besides frontend development, I also have experience working with Python, FastAPI, PostgreSQL, Redis, and other backend-related technologies.
-
-I am looking for an opportunity to improve my fullstack skills and contribute to real-world products, especially in the fintech domain.
-
-Thank you for giving me this opportunity.
+Ngoài Frontend, gần đây em chủ động học và làm thêm Backend với Python/FastAPI cùng tư duy kiến trúc event-driven để hiểu trọn vẹn luồng dữ liệu đầu-cuối. Em ứng tuyển vào JITS vì muốn đi sâu hơn vào mảng Product Fintech/Banking và đóng góp thế mạnh về UI/UX cũng như tối ưu trải nghiệm người dùng trên đa thiết bị."`,
+        questionEn: 'Tell me about yourself.',
+        answerEn: `Hi, I’m Khoi Nguyen. I’m a Software Developer with nearly 4 years of experience, mainly focused on Frontend development using React, Next.js, Vue 3, Nuxt 3, and TypeScript. In my recent role at TriPlayZ, I worked on a real-time CFD trading platform where I built KYC, wallet funding, and trading terminal interfaces, and also contributed to a Python/FastAPI notification pipeline. I’m now looking to bring my Fintech UI/UX experience to JITS Innovation Labs and grow further in banking and digital payment products.
 
 ---
-Ghi chú: Giới thiệu kinh nghiệm, công nghệ chính, dự án gần nhất và định hướng nghề nghiệp. Nói tự nhiên trong ~1 phút, không đọc quá nhanh.`,
+Ghi chú: Chủ động định vị rõ ~4 năm Frontend là core, Python/FastAPI là phần đóng góp thêm & mở rộng sang Fullstack; nói tự nhiên trong ~45–60 giây.`,
       },
       {
         question: 'Can you describe your current or most recent work experience?',
@@ -1741,33 +1950,28 @@ Besides development, I participated in debugging and testing to make sure the fe
 Ghi chú: Nhớ rõ các module cụ thể đã làm để chứng minh kinh nghiệm thực chiến thay vì chỉ kể tên công nghệ.`,
       },
       {
-        question: 'Why are you interested in Jits Innovation Labs?',
-        answer: `I am interested in Jits Innovation Labs because the company focuses on fintech products such as online payment systems, e-wallets, loyalty platforms, mobile banking, and digital lending.
-
-I find these domains interesting because they involve complex business logic, security, performance, and user experience.
-
-In my previous project, I had experience working with wallet management, payment funding, authentication, and KYC features.
-
-I believe this experience is relevant to the company's products.
-
-I also want to improve my fullstack skills and have the opportunity to work on long-term products with a professional development team.`,
+        upgradeVersion: '7',
+        questionVi: 'Tại sao bạn chọn JITS Innovation Labs?',
+        answerVi: `"Em thấy có 3 điểm giao nhau rất rõ. Thứ nhất là **domain**: em đã quen với độ khắt khe của sản phẩm tài chính (tiền nong, KYC, bảo mật, real-time) nên chuyển sang mảng thanh toán, ví điện tử và Digital Banking của JITS sẽ bắt nhịp rất nhanh. Thứ hai là **môi trường làm Product**: em thích cảm giác làm chủ sản phẩm, được hiểu nghiệp vụ sâu và cải tiến liên tục thay vì làm outsource xong rồi bỏ. Thứ ba là **yêu cầu công nghệ**: JD ưu tiên React/JavaScript kết hợp Python và tối ưu UX đa thiết bị — đúng trục kỹ năng hiện tại và hướng phát triển tiếp theo của em."`,
+        questionEn: 'Why are you interested in Jits Innovation Labs?',
+        answerEn: `I see three clear areas of alignment. First, the **domain**: having worked on financial workflows (wallet funding, KYC, security, and real-time trading), transitioning to JITS's online payments, e-wallets, and Digital Banking products is a natural fit. Second, the **product environment**: I enjoy taking ownership of a product, understanding business logic deeply, and iterating continuously rather than finishing outsource tasks and moving on. Third, the **tech stack**: the JD prioritizes React/JavaScript combined with Python and cross-device UX optimization, which matches both my core strengths and my growth direction.`,
       },
       {
-        question: 'What is your experience with backend development?',
-        answer: `My strongest area is frontend development, but I also have practical experience working with backend technologies.
+        question: 'JD yêu cầu sử dụng và phát triển Framework nội bộ của công ty. Bạn thấy thế nào nếu không được code thuần React/Nuxt mỗi ngày?',
+        answer: `"Em nhìn nhận Framework nội bộ như một công cụ giúp tăng tốc triển khai sản phẩm cho nhiều ngân hàng/khách hàng mà vẫn đảm bảo chuẩn bảo mật và đồng nhất giao diện. Bản chất bên dưới các framework web nội bộ vẫn xoay quanh nền tảng JavaScript/TypeScript, DOM, state management, hiệu năng và kiến trúc component.
+Điểm em thấy hấp dẫn ở JD là **'sử dụng VÀ phát triển'** framework nội bộ — tức là ngoài việc dùng nó để dựng tính năng cho khách hàng, em còn có cơ hội đọc hiểu lõi framework, góp ý cải tiến component dùng chung và xử lý các bài toán tối ưu UX. Với em, việc giải quyết bài toán nghiệp vụ lớn và giúp sản phẩm chạy mượt cho hàng trăm nghìn người dùng quan trọng hơn việc chạy theo framework mới."`,
+      },
+      {
+        replaces: ['What is your experience with backend development?'],
+        upgradeVersion: '7',
+        questionVi: 'CV của bạn ghi rất nhiều công nghệ Backend (FastAPI, Kafka, Debezium, Kubernetes...). Thực tế mức độ thành thạo của bạn tới đâu?',
+        answerVi: `"Em xin chia sẻ thẳng để anh/chị dễ đánh giá đúng năng lực: **Core chính giúp em tự tin làm production ngay từ ngày đầu là Frontend (React, Vue 3, Nuxt 3, TypeScript)** với gần 4 năm kinh nghiệm.
 
-I have worked with Python and FastAPI, mainly in API development and backend integration.
+Với Backend (Python/FastAPI, PostgreSQL, Kafka, Redis), em ở mức **fresher–junior và đang chủ động trau dồi**. Ở dự án TriPlayZ, em đã trực tiếp tham gia xây dựng luồng notification từ Kafka vào PostgreSQL và đẩy ra Socket.IO; còn các phần như Debezium CDC, Outbox hay Kubernetes trong dự án cá nhân WorkPulse là em tự nghiên cứu và dựng theo quy trình kết hợp công cụ AI để hiểu toàn cảnh kiến trúc hệ thống hiện đại. Vì vậy, nếu vào dự án làm Frontend chính kết hợp hỗ trợ hoặc mở rộng dần sang Backend Python/Node.js thì em hoàn toàn sẵn sàng."`,
+        questionEn: 'Your CV lists many backend technologies (FastAPI, Kafka, Debezium, Kubernetes...). What is your actual level of proficiency with backend development?',
+        answerEn: `To be completely transparent: **my core production-ready strength from day one is Frontend (React, Vue 3, Nuxt 3, TypeScript)** with nearly 4 years of experience.
 
-I also have experience working with PostgreSQL, Redis, and Kafka in my projects.
-
-I understand how frontend applications communicate with backend services through REST APIs and real-time connections.
-
-However, I would say that my backend experience is still developing compared to my frontend experience.
-
-I am actively improving my Python skills and learning more about backend architecture, database design, authentication, and system integration.
-
----
-Ghi chú: Thừa nhận frontend là thế mạnh nhưng không phủ nhận kinh nghiệm backend đã có trong CV, đồng thời thể hiện kế hoạch phát triển fullstack rõ ràng.`,
+For Backend (Python/FastAPI, PostgreSQL, Kafka, Redis), I am at a **fresher-to-junior level and actively improving**. At TriPlayZ, I directly contributed to building the notification pipeline from Kafka into PostgreSQL and out via Socket.IO. Meanwhile, technologies like Debezium CDC, Transactional Outbox, and Kubernetes in my personal project WorkPulse are things I self-studied and built with AI tooling to understand modern distributed architecture end-to-end. So I am ready to contribute immediately as a primary Frontend developer while supporting and growing into Python/Node.js backend tasks.`,
       },
       {
         question: 'What are your strengths and weaknesses?',
@@ -1852,18 +2056,27 @@ This approach helped keep both applications synchronized without requiring a ful
 I also learned that message origin validation and data validation are important for security.`,
       },
       {
-        question: 'How do you handle real-time data in web applications?',
-        answer: `In my previous project, I used Socket.IO to handle real-time data.
+        replaces: ['How do you handle real-time data in web applications?'],
+        upgradeVersion: '7',
+        questionVi: 'Xử lý dữ liệu Real-time (Socket.IO / WebSockets) sao cho ổn định và không giật lag UI?',
+        answerVi: `* **Quản lý vòng đời kết nối:** Xác thực ngay lúc handshake, cấu hình auto-reconnect với **exponential backoff** (tránh nghìn client kết nối lại cùng lúc làm sập server). Khi reconnect thành công, gọi lại REST API snapshot để đồng bộ lại những trạng thái bị lỡ trong lúc rớt mạng.
+* **Tránh rò rỉ bộ nhớ (Memory Leak):** Luôn hủy đăng ký listener (\`socket.off\`) trong \`useEffect\` cleanup (React) hoặc \`onUnmounted\` (Vue).
+* **Tối ưu render tần suất cao:** Gom (batch) hoặc throttle các gói tin cập nhật liên tục (ví dụ cập nhật UI mỗi 100–200ms hoặc theo \`requestAnimationFrame\`), và chỉ re-render đúng dòng/ô dữ liệu thay đổi.`,
+        questionEn: 'How do you handle real-time data (Socket.IO / WebSockets) reliably without causing UI lag?',
+        answerEn: `In my CFD WebTrade project, I used Socket.IO to stream market prices, account equity, margin, orders, and execution updates:
 
-For example, the trading terminal needed to receive market prices, account equity, margin information, orders, and execution updates.
+* **Connection Lifecycle Management:** Authenticate during the handshake, configure auto-reconnect with **exponential backoff** (to avoid thundering-herd reconnect spikes), and fetch a REST API snapshot upon reconnection to resync any state missed while offline.
+* **Preventing Memory Leaks:** Always unregister event listeners (\`socket.off\`) inside \`useEffect\` cleanup (React) or \`onUnmounted\` (Vue).
+* **High-Frequency Render Optimization:** Batch or throttle rapid incoming updates (e.g., flushing UI updates every 100–200ms or via \`requestAnimationFrame\`) and update only the specific row or cell that changed.`,
+      },
+      {
+        question: 'Hãy kể một lần bạn xử lý bug gấp từ QA hoặc khách hàng dưới áp lực cao.',
+        answer: `*(Trả lời theo mô hình STAR)*
 
-The frontend established a socket connection and listened for specific events from the backend.
-
-When new data arrived, the application updated its state and refreshed the relevant UI components.
-
-I also paid attention to connection management, reconnecting after network failures, cleaning up event listeners, and synchronizing data after reconnection.
-
-This approach provides a more responsive user experience than continuously requesting data through REST APIs.`,
+* **Situation:** Ở dự án giao dịch tài chính, khách hàng hoặc QA báo lỗi trạng thái tài khoản/dữ liệu giao dịch không đồng bộ khi người dùng chuyển đổi tài khoản nhanh trên Portal.
+* **Task:** Cần tìm nguyên nhân gốc nhanh chóng vì liên quan trực tiếp đến tiền và thao tác đặt lệnh của người dùng, không được để ảnh hưởng tới phiên giao dịch.
+* **Action:** Em kiểm tra ngay từ network tab, luồng sự kiện Socket.IO và cơ chế đồng bộ \`postMessage\` giữa Nuxt Portal và React Terminal; tái hiện lỗi trên môi trường staging, khoanh vùng xem lỗi do race condition ở client hay do payload từ server. Sau khi fix nóng, em phối hợp với QA chạy kiểm thử hồi quy và bổ sung kịch bản đó vào bộ **Playwright E2E** để tránh lỗi lặp lại trong các đợt release sau.
+* **Result:** Sự cố được xử lý dứt điểm, giảm thời gian kiểm thử thủ công cho QA và tăng độ ổn định của luồng giao dịch.`,
       },
       {
         question: 'How do you ensure the quality of your code?',
@@ -2061,14 +2274,19 @@ I understand that different projects may require different technologies.
 I am comfortable learning new programming languages and frameworks. I usually start with the official documentation, build small examples, and then apply what I learn to practical tasks.`,
       },
       {
-        question: 'Do you have any questions for us?',
-        answer: `Yes, I have a few questions.
+        upgradeVersion: '7',
+        questionVi: 'Bạn có câu hỏi nào dành cho nhà tuyển dụng không? (Câu hỏi ngược lại ghi điểm cuối buổi)',
+        answerVi: `Cuối buổi, đừng bao giờ nói *"Em không có câu hỏi nào"*. Chọn hỏi 2–3 câu sau để thể hiện tư duy làm Product chuyên nghiệp:
 
-First, I would like to know more about the technical stack used by the development team. Does the team mainly work with React, Vue, Node.js, or other technologies?
+1. **Về Framework nội bộ:** *"Anh/chị có thể chia sẻ thêm một chút về kiến trúc của Framework nội bộ bên mình đang dùng không ạ (nó phát triển dựa trên nền tảng JS/React hay kiến trúc low-code/config-driven), và một dev mới thường mất khoảng bao lâu để làm quen và đóng góp tính năng đầu tiên?"*
+2. **Về cơ cấu công việc:** *"Với vị trí này trong 6 tháng đầu, tỷ trọng công việc giữa Frontend (React/JS) và Backend (Java/Python) thường sẽ phân bổ khoảng bao nhiêu phần trăm ạ?"*
+3. **Về quy trình làm việc:** *"Trong team Product hiện tại, quy trình phối hợp giữa BA, Dev, QA khi nhận yêu cầu tùy biến cho từng khách hàng ngân hàng diễn ra như thế nào ạ?"*`,
+        questionEn: 'Do you have any questions for us?',
+        answerEn: `Yes, I have a few product-focused questions:
 
-Second, for this position, will I focus mainly on frontend development, or will I also have opportunities to work on backend tasks?
-
-Finally, how does the company onboard new developers and help them become familiar with its internal framework?`,
+1. **On the internal framework:** "Could you share a bit more about the architecture of your internal framework (whether it is built on JS/React or a low-code/config-driven model), and how long it typically takes a new developer to ramp up and ship their first feature?"
+2. **On role split:** "For this role during the first 6 months, roughly what percentage of the workload is Frontend (React/JS) versus Backend (Java/Python)?"
+3. **On team workflow:** "In the current Product team, how do BA, Dev, and QA collaborate when customizing features for individual banking clients?"`,
       },
     ],
   },
