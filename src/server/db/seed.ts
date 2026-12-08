@@ -24,7 +24,7 @@ import {
   type SeedInterviewQuestionItem,
 } from './seed-data';
 
-export const SEED_VERSION = '7';
+export const SEED_VERSION = '9';
 const SEED_KEY = 'seed_version';
 
 export interface SeedResult {
@@ -255,11 +255,18 @@ async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promis
     } else {
       topicId = existing.id;
       if (existing.isSeeded) {
+        const shouldUpgradeNotes = shouldUpgradeSeedQuestion(
+          previousSeedVersion,
+          topic.notesUpgradeVersion,
+        );
         await tx
           .update(interviewTopics)
           .set({
             category: topic.category,
-            notes: existing.notes.trim() ? existing.notes : (topic.notes ?? ''),
+            notes:
+              shouldUpgradeNotes || !existing.notes.trim()
+                ? (topic.notes ?? '')
+                : existing.notes,
             sortOrder: topicOrder,
             updatedAt: new Date(),
           })

@@ -34,24 +34,27 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     const sysDesignQs = questions.filter((q) => q.topicId === sysDesign!.id);
 
     expect(redisKafkaQs).toHaveLength(10);
-    expect(workPulseQs).toHaveLength(4);
+    expect(workPulseQs).toHaveLength(17);
     expect(k8sQs).toHaveLength(4);
     expect(sysDesignQs).toHaveLength(4);
 
-    // Superseded v5 questions must not appear as duplicates
+    // Superseded v5/v7 questions must not appear as duplicates
     const superseded = new Set([
       'What is the difference between Kafka and Redis Pub/Sub?',
       'What is the Transactional Outbox Pattern?',
       'What is multi-tenancy?',
+      'Can you introduce your WorkPulse project?',
+      'What is Debezium?',
     ]);
     for (const q of questions) {
       expect(superseded.has(q.questionEn)).toBe(false);
       expect(superseded.has(q.questionVi)).toBe(false);
     }
 
-    // Q4, Q5, Q16 are bilingual and Q5/Q16 include Markdown comparison tables
+    // Q4, Q5, Q6, Q16 are bilingual and Q5/Q16 include Markdown comparison tables
     const q5 = redisKafkaQs.find((q) => q.questionVi.includes('CFD WebTrade'));
     const q4 = workPulseQs.find((q) => q.questionVi.includes('Transactional Outbox'));
+    const q6 = workPulseQs.find((q) => q.questionVi.includes('Debezium CDC'));
     const q16 = sysDesignQs.find((q) => q.questionVi.includes('Multi-tenant'));
 
     expect(q5?.questionEn).toContain('CFD WebTrade');
@@ -59,8 +62,12 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     expect(q5?.answerEn).toContain('| Criteria | Kafka | Redis Pub/Sub |');
 
     expect(q4?.questionEn).toContain('Transactional Outbox');
-    expect(q4?.answerVi).toContain('Debezium CDC');
-    expect(q4?.answerEn).toContain('Debezium CDC');
+    expect(q4?.answerVi).toContain('UUIDv7');
+    expect(q4?.answerEn).toContain('workers/relay');
+
+    expect(q6?.questionEn).toContain('Debezium CDC');
+    expect(q6?.answerVi).toContain('ClickHouse');
+    expect(q6?.answerEn).toContain('ClickHouse');
 
     expect(q16?.questionEn).toContain('Multi-tenant');
     expect(q16?.answerVi).toContain('| Mô hình | Cách tổ chức |');
@@ -191,7 +198,7 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
 
     // No leftover old multi-tenancy question in WorkPulse and no duplicates
     const workPulseAfter = allQuestions.filter((q) => q.topicId === workPulseTopic!.id);
-    expect(workPulseAfter).toHaveLength(4);
+    expect(workPulseAfter).toHaveLength(17);
     expect(
       allQuestions.filter((q) => q.questionEn === 'What is multi-tenancy?'),
     ).toHaveLength(0);
@@ -218,6 +225,10 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     expect(shouldUpgradeSeedQuestion(6, '7')).toBe(true);
     expect(shouldUpgradeSeedQuestion(7, '7')).toBe(false);
     expect(shouldUpgradeSeedQuestion(8, '7')).toBe(false);
+    expect(shouldUpgradeSeedQuestion(7, '8')).toBe(true);
+    expect(shouldUpgradeSeedQuestion(8, '8')).toBe(false);
+    expect(shouldUpgradeSeedQuestion(8, '9')).toBe(true);
+    expect(shouldUpgradeSeedQuestion(9, '9')).toBe(false);
     expect(shouldUpgradeSeedQuestion(6, undefined)).toBe(false);
   });
 
@@ -366,7 +377,7 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     expect(result.seeded).toBe(true);
 
     const [meta] = await db.select().from(appMeta).where(eq(appMeta.key, 'seed_version'));
-    expect(meta?.value).toBe('7');
+    expect(meta?.value).toBe(SEED_VERSION);
 
     const topics = await db.select().from(interviewTopics);
     const questions = await db.select().from(interviewQuestions);
@@ -402,8 +413,8 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
 
     expect(feArchQs).toHaveLength(8);
     expect(redisKafkaQs).toHaveLength(10);
-    expect(introQs).toHaveLength(11);
-    expect(problemQs).toHaveLength(13);
+    expect(introQs).toHaveLength(13);
+    expect(problemQs).toHaveLength(14);
 
     expect(introQs.some((q) => q.questionVi.includes('Framework nội bộ'))).toBe(true);
     expect(problemQs.some((q) => q.questionVi.includes('bug gấp từ QA'))).toBe(true);
@@ -414,5 +425,416 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     // No superseded titles duplicated
     expect(questions.filter((q) => q.questionEn === 'What is your experience with backend development?')).toHaveLength(0);
     expect(questions.filter((q) => q.questionEn === 'How would you prevent duplicate payment transactions?')).toHaveLength(0);
+  });
+
+  it('upgrades v7 WorkPulse questions in-place, inserts 13 new questions, updates topic notes, and preserves user progress', async () => {
+    const db = await createTestDb();
+    await db.insert(appMeta).values({ key: 'seed_version', value: '7' });
+
+    const [workPulseTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'WorkPulse – Personal Project & System Design',
+        category: 'Backend',
+        status: 'reviewing',
+        notes: 'Old v7 notes',
+        sortOrder: 160,
+        isSeeded: true,
+      })
+      .returning();
+
+    const reviewedAt = new Date('2026-12-06T09:00:00.000Z');
+
+    const [introRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: workPulseTopic!.id,
+        questionVi: '',
+        questionEn: 'Can you introduce your WorkPulse project?',
+        answerVi: '',
+        answerEn: 'Old WorkPulse intro.',
+        confidenceLevel: 4,
+        lastReviewedAt: reviewedAt,
+      })
+      .returning();
+
+    const [outboxRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: workPulseTopic!.id,
+        questionVi:
+          'Tại sao trong dự án WorkPulse bạn lại dùng Transactional Outbox kết hợp Debezium CDC thay vì ghi DB xong rồi gọi `kafka.send()` luôn?',
+        questionEn:
+          'Why did you use Transactional Outbox with Debezium CDC in WorkPulse instead of calling `kafka.send()` right after writing to the DB?',
+        answerVi: 'Old Outbox VI',
+        answerEn: 'Old Outbox EN',
+        confidenceLevel: 3,
+        lastReviewedAt: reviewedAt,
+      })
+      .returning();
+
+    const [debeziumRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: workPulseTopic!.id,
+        questionVi: '',
+        questionEn: 'What is Debezium?',
+        answerVi: '',
+        answerEn: 'Old Debezium answer.',
+        confidenceLevel: 2,
+      })
+      .returning();
+
+    const [p95Row] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: workPulseTopic!.id,
+        questionVi: '',
+        questionEn: 'What does p95 latency below 300 milliseconds mean?',
+        answerVi: '',
+        answerEn: 'My custom user-edited p95 note.',
+        confidenceLevel: 5,
+        lastReviewedAt: reviewedAt,
+      })
+      .returning();
+
+    const result = await seedDatabase(db);
+    expect(result.seeded).toBe(true);
+
+    const [meta] = await db.select().from(appMeta).where(eq(appMeta.key, 'seed_version'));
+    expect(meta?.value).toBe(SEED_VERSION);
+
+    const [updatedTopic] = await db
+      .select()
+      .from(interviewTopics)
+      .where(eq(interviewTopics.id, workPulseTopic!.id));
+    expect(updatedTopic?.status).toBe('reviewing');
+    expect(updatedTopic?.notes).toContain('60–90 giây');
+    expect(updatedTopic?.notes).toContain('SessionDep');
+
+    const workPulseQs = await db
+      .select()
+      .from(interviewQuestions)
+      .where(eq(interviewQuestions.topicId, workPulseTopic!.id));
+    expect(workPulseQs).toHaveLength(17);
+
+    // 3 overlapping questions upgraded in-place with preserved IDs & progress
+    const introAfter = workPulseQs.find((q) => q.id === introRow!.id);
+    expect(introAfter?.confidenceLevel).toBe(4);
+    expect(introAfter?.lastReviewedAt?.toISOString()).toBe(reviewedAt.toISOString());
+    expect(introAfter?.questionVi).toContain('1–2 phút');
+    expect(introAfter?.answerVi).toContain('ADR 0002');
+    expect(introAfter?.answerEn).toContain('ADR 0002');
+
+    const outboxAfter = workPulseQs.find((q) => q.id === outboxRow!.id);
+    expect(outboxAfter?.confidenceLevel).toBe(3);
+    expect(outboxAfter?.lastReviewedAt?.toISOString()).toBe(reviewedAt.toISOString());
+    expect(outboxAfter?.questionVi).toContain('ADR 0012');
+    expect(outboxAfter?.answerVi).toContain('UUIDv7');
+    expect(outboxAfter?.answerEn).toContain('SELECT ... FOR UPDATE SKIP LOCKED');
+
+    const debeziumAfter = workPulseQs.find((q) => q.id === debeziumRow!.id);
+    expect(debeziumAfter?.confidenceLevel).toBe(2);
+    expect(debeziumAfter?.questionVi).toContain('ADR 0024');
+    expect(debeziumAfter?.answerVi).toContain('ReplacingMergeTree');
+    expect(debeziumAfter?.answerEn).toContain('test_cdc_config.py');
+
+    // Untouched p95 question preserves custom answer & progress
+    const p95After = workPulseQs.find((q) => q.id === p95Row!.id);
+    expect(p95After?.answerEn).toBe('My custom user-edited p95 note.');
+    expect(p95After?.confidenceLevel).toBe(5);
+    expect(p95After?.lastReviewedAt?.toISOString()).toBe(reviewedAt.toISOString());
+
+    // Superseded v7 titles must not appear as duplicates
+    const supersededTitles = new Set([
+      'Can you introduce your WorkPulse project?',
+      'What is Debezium?',
+      'Why did you use Transactional Outbox with Debezium CDC in WorkPulse instead of calling `kafka.send()` right after writing to the DB?',
+    ]);
+    for (const q of workPulseQs) {
+      expect(supersededTitles.has(q.questionEn)).toBe(false);
+      expect(supersededTitles.has(q.questionVi)).toBe(false);
+    }
+
+    // All 16 bilingual WorkPulse Q&As have non-empty VI and EN questions & answers
+    const bilingualQs = workPulseQs.filter((q) => q.id !== p95Row!.id);
+    expect(bilingualQs).toHaveLength(16);
+    for (const q of bilingualQs) {
+      expect(q.questionVi.trim().length).toBeGreaterThan(0);
+      expect(q.answerVi.trim().length).toBeGreaterThan(0);
+      expect(q.questionEn.trim().length).toBeGreaterThan(0);
+      expect(q.answerEn.trim().length).toBeGreaterThan(0);
+    }
+
+    // Re-running seedDatabase is a no-op
+    const secondRun = await seedDatabase(db);
+    expect(secondRun.seeded).toBe(false);
+  });
+
+  it('upgrades v8 NTT DATA VDS overlapping questions in-place, adds Full-Stack Troubleshooting topic & new questions, and preserves user progress', async () => {
+    const db = await createTestDb();
+    await db.insert(appMeta).values({ key: 'seed_version', value: '8' });
+
+    const [reactTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'React', category: 'Frontend', sortOrder: 50, isSeeded: true })
+      .returning();
+    const [dbTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'Database', category: 'Database', sortOrder: 80, isSeeded: true })
+      .returning();
+    const [redisKafkaTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'Redis & Kafka', category: 'Backend', sortOrder: 130, isSeeded: true })
+      .returning();
+    const [introTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'AI Interview: Intro, Experience & Fit',
+        category: 'AI Interview',
+        notes: 'Old v8 notes',
+        sortOrder: 170,
+        isSeeded: true,
+      })
+      .returning();
+    const [problemTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'AI Interview: Problem-Solving, Process & Teamwork',
+        category: 'AI Interview',
+        sortOrder: 180,
+        isSeeded: true,
+      })
+      .returning();
+    const [hrTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'HR & Situational Interview',
+        category: 'HR',
+        sortOrder: 190,
+        isSeeded: true,
+      })
+      .returning();
+
+    const reviewedAt = new Date('2026-12-08T10:00:00.000Z');
+
+    const [useEffectRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: reactTopic!.id,
+        questionVi:
+          'Những lỗi phổ biến nhất khi dùng useEffect là gì và cách phòng tránh (Stale Closure, Race Condition, Cascading Renders)?',
+        questionEn: '',
+        answerVi: 'Old useEffect answer',
+        answerEn: '',
+        confidenceLevel: 4,
+        lastReviewedAt: reviewedAt,
+      })
+      .returning();
+
+    const [stateMgmtRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: reactTopic!.id,
+        questionVi: '',
+        questionEn: 'When do you use Context, Zustand, and TanStack Query?',
+        answerVi: '',
+        answerEn: 'Old state management answer',
+        confidenceLevel: 3,
+      })
+      .returning();
+
+    const [nPlusOneRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: dbTopic!.id,
+        questionVi:
+          'Lỗi N+1 Query là gì, thường phát sinh khi nào và cách khắc phục trong ORM (Drizzle / Prisma / SQLAlchemy)?',
+        questionEn: '',
+        answerVi: 'Old N+1 answer',
+        answerEn: '',
+        confidenceLevel: 5,
+      })
+      .returning();
+
+    const [notifRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: redisKafkaTopic!.id,
+        questionVi:
+          'Giải thích luồng Event-Driven Notification trong CV của bạn (Kafka -> FastStream -> PostgreSQL -> Redis -> Socket.IO). Tại sao cần Redis Pub/Sub?',
+        questionEn: '',
+        answerVi: 'Old notification answer',
+        answerEn: '',
+        confidenceLevel: 3,
+      })
+      .returning();
+
+    const [socketIoRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: problemTopic!.id,
+        questionVi: 'Xử lý dữ liệu Real-time (Socket.IO / WebSockets) sao cho ổn định và không giật lag UI?',
+        questionEn: 'How do you handle real-time data (Socket.IO / WebSockets) reliably without causing UI lag?',
+        answerVi: 'Old Socket.IO VI',
+        answerEn: 'Old Socket.IO EN',
+        confidenceLevel: 4,
+      })
+      .returning();
+
+    const [piniaRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: problemTopic!.id,
+        questionVi: '',
+        questionEn: 'How did you optimize API requests in your previous project?',
+        answerVi: '',
+        answerEn: 'Old Pinia answer',
+        confidenceLevel: 4,
+      })
+      .returning();
+
+    const [conflictRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: problemTopic!.id,
+        questionVi: '',
+        questionEn: 'How do you handle conflicts with teammates?',
+        answerVi: '',
+        answerEn: 'Old conflict answer',
+        confidenceLevel: 2,
+      })
+      .returning();
+
+    const [learnLangRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: hrTopic!.id,
+        questionVi: '',
+        questionEn: 'Are you willing to learn Java or Node.js if the project requires it?',
+        answerVi: '',
+        answerEn: 'Old learn lang answer',
+        confidenceLevel: 5,
+      })
+      .returning();
+
+    const [reverseQsRow] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: hrTopic!.id,
+        questionVi: 'Bạn có câu hỏi nào dành cho nhà tuyển dụng không? (Câu hỏi ngược lại ghi điểm cuối buổi)',
+        questionEn: 'Do you have any questions for us?',
+        answerVi: 'Old reverse VI',
+        answerEn: 'Old reverse EN',
+        confidenceLevel: 3,
+      })
+      .returning();
+
+    const result = await seedDatabase(db);
+    expect(result.seeded).toBe(true);
+
+    const [meta] = await db.select().from(appMeta).where(eq(appMeta.key, 'seed_version'));
+    expect(meta?.value).toBe('9');
+
+    const topics = await db.select().from(interviewTopics);
+    const questions = await db.select().from(interviewQuestions);
+    const topicByName = new Map(topics.map((t) => [t.name, t]));
+
+    // Overlapping v8 rows upgraded in-place with exact IDs & progress preserved
+    const useEffectAfter = questions.find((q) => q.id === useEffectRow!.id);
+    expect(useEffectAfter?.confidenceLevel).toBe(4);
+    expect(useEffectAfter?.lastReviewedAt?.toISOString()).toBe(reviewedAt.toISOString());
+    expect(useEffectAfter?.answerVi).toContain('Infinite Loop');
+    expect(useEffectAfter?.answerEn).toContain('TanStack Query');
+
+    const stateMgmtAfter = questions.find((q) => q.id === stateMgmtRow!.id);
+    expect(stateMgmtAfter?.confidenceLevel).toBe(3);
+    expect(stateMgmtAfter?.answerVi).toContain('URL State');
+    expect(stateMgmtAfter?.answerEn).toContain('URL State');
+
+    const nPlusOneAfter = questions.find((q) => q.id === nPlusOneRow!.id);
+    expect(nPlusOneAfter?.confidenceLevel).toBe(5);
+    expect(nPlusOneAfter?.answerVi).toContain('MissingGreenlet');
+    expect(nPlusOneAfter?.answerEn).toContain('selectinload');
+
+    const notifAfter = questions.find((q) => q.id === notifRow!.id);
+    expect(notifAfter?.confidenceLevel).toBe(3);
+    expect(notifAfter?.answerVi).toContain('ON CONFLICT DO NOTHING');
+    expect(notifAfter?.answerEn).toContain('user:{userId}');
+
+    const socketIoAfter = questions.find((q) => q.id === socketIoRow!.id);
+    expect(socketIoAfter?.confidenceLevel).toBe(4);
+    expect(socketIoAfter?.answerVi).toContain('series.update()');
+    expect(socketIoAfter?.answerEn).toContain('Lightweight Charts');
+
+    const piniaAfter = questions.find((q) => q.id === piniaRow!.id);
+    expect(piniaAfter?.confidenceLevel).toBe(4);
+    expect(piniaAfter?.answerVi).toContain('SignalR');
+    expect(piniaAfter?.answerEn).toContain('In-Flight Deduplication');
+
+    const conflictAfter = questions.find((q) => q.id === conflictRow!.id);
+    expect(conflictAfter?.confidenceLevel).toBe(2);
+    expect(conflictAfter?.questionVi).toContain('code review');
+    expect(conflictAfter?.questionEn).toContain('harsh code review');
+
+    const learnLangAfter = questions.find((q) => q.id === learnLangRow!.id);
+    expect(learnLangAfter?.confidenceLevel).toBe(5);
+    expect(learnLangAfter?.questionVi).toContain('Spring Boot');
+    expect(learnLangAfter?.answerEn).toContain('Go');
+
+    const reverseQsAfter = questions.find((q) => q.id === reverseQsRow!.id);
+    expect(reverseQsAfter?.confidenceLevel).toBe(3);
+    expect(reverseQsAfter?.answerVi).toContain('NTT DATA VDS');
+    expect(reverseQsAfter?.answerVi).toContain('Framework nội bộ');
+    expect(reverseQsAfter?.answerEn).toContain('NTT DATA VDS');
+
+    // Updated Intro topic notes include the 4 CV-vs-JD watchpoints
+    const updatedIntroTopic = topicByName.get('AI Interview: Intro, Experience & Fit');
+    expect(updatedIntroTopic?.id).toBe(introTopic!.id);
+    expect(updatedIntroTopic?.notes).toContain('NTT DATA VDS');
+    expect(updatedIntroTopic?.notes).toContain('07/2024–11/2026');
+
+    // New topic Full-Stack Troubleshooting with 3 bilingual scenarios
+    const troubleshootingTopic = topicByName.get('Full-Stack Troubleshooting');
+    expect(troubleshootingTopic).toBeDefined();
+    expect(troubleshootingTopic?.category).toBe('Backend');
+    const troubleshootingQs = questions.filter((q) => q.topicId === troubleshootingTopic!.id);
+    expect(troubleshootingQs).toHaveLength(3);
+    expect(troubleshootingQs.some((q) => q.questionVi.includes('5 giây'))).toBe(true);
+    expect(troubleshootingQs.some((q) => q.questionVi.includes('Submit'))).toBe(true);
+    expect(troubleshootingQs.some((q) => q.questionVi.includes('Staging/Production'))).toBe(true);
+
+    // All new questions present in target topics
+    const httpQs = questions.filter((q) => q.topicId === topicByName.get('HTTP')!.id);
+    const dbQs = questions.filter((q) => q.topicId === topicByName.get('Database')!.id);
+    const fastapiQs = questions.filter((q) => q.topicId === topicByName.get('Python & FastAPI')!.id);
+    const aiQs = questions.filter((q) => q.topicId === topicByName.get('AI')!.id);
+    const introQs = questions.filter((q) => q.topicId === updatedIntroTopic!.id);
+    const problemQs = questions.filter((q) => q.topicId === problemTopic!.id);
+
+    expect(httpQs.some((q) => q.questionVi.includes('Cursor'))).toBe(true);
+    expect(dbQs.some((q) => q.answerVi.includes('Leftmost Prefix'))).toBe(true);
+    expect(fastapiQs.some((q) => q.answerVi.includes('app.dependency_overrides'))).toBe(true);
+    expect(aiQs.some((q) => q.questionVi.includes('code do AI sinh ra'))).toBe(true);
+    expect(aiQs.some((q) => q.questionVi.includes('phức tạp và khó đọc'))).toBe(true);
+    expect(introQs.some((q) => q.questionVi.includes('07/2024 đến 02/2026'))).toBe(true);
+    expect(introQs.some((q) => q.answerEn.includes('NTT DATA VDS'))).toBe(true);
+    expect(problemQs.some((q) => q.questionVi.includes('chưa rõ ràng'))).toBe(true);
+
+    // No superseded titles duplicated
+    const superseded = [
+      'When do you use Context, Zustand, and TanStack Query?',
+      'Giải thích luồng Event-Driven Notification trong CV của bạn (Kafka -> FastStream -> PostgreSQL -> Redis -> Socket.IO). Tại sao cần Redis Pub/Sub?',
+      'How did you optimize API requests in your previous project?',
+      'How do you handle conflicts with teammates?',
+      'Are you willing to learn Java or Node.js if the project requires it?',
+    ];
+    for (const title of superseded) {
+      expect(questions.filter((q) => q.questionVi === title || q.questionEn === title)).toHaveLength(0);
+    }
+
+    // Re-running seedDatabase is a no-op
+    const secondRun = await seedDatabase(db);
+    expect(secondRun.seeded).toBe(false);
   });
 });

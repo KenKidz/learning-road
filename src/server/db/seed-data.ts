@@ -33,6 +33,7 @@ export interface SeedInterviewTopicItem {
   name: string;
   category: string;
   notes?: string;
+  notesUpgradeVersion?: string;
   questions: SeedInterviewQuestionItem[];
 }
 
@@ -1093,15 +1094,33 @@ I use v-show when an element needs to be shown and hidden frequently.`,
   4. **Virtualization & Batching:** Dùng virtual list cho bảng hàng nghìn dòng lịch sử giao dịch; kết hợp throttle / \`requestAnimationFrame\` khi nhận dữ liệu real-time.`,
       },
       {
-        question: 'Những lỗi phổ biến nhất khi dùng useEffect là gì và cách phòng tránh (Stale Closure, Race Condition, Cascading Renders)?',
-        answer: `- Stale Closure: Hàm bên trong useEffect đọc giá trị biến state/prop cũ do thiếu khai báo trong dependency array. Khắc phục: khai báo đủ dependencies hoặc dùng functional update setCount(c => c + 1).
-- Race Condition khi fetch dữ liệu: Người dùng chuyển nhanh từ ID=1 sang ID=2, nhưng request của ID=1 trả về muộn hơn và ghi đè dữ liệu của ID=2. Khắc phục: dùng cờ ignore = true hoặc AbortController trong hàm cleanup của useEffect, hoặc chuẩn hơn là dùng TanStack Query / SWR.
-- Lạm dụng useEffect để tính toán dữ liệu dẫn xuất: Không dùng useEffect chỉ để set một state khác khi props đổi (gây render 2 lần liên tiếp); hãy tính trực tiếp trong thân hàm render hoặc dùng useMemo.`,
+        replaces: [
+          'Những lỗi phổ biến nhất khi dùng useEffect là gì và cách phòng tránh (Stale Closure, Race Condition, Cascading Renders)?',
+        ],
+        upgradeVersion: '9',
+        questionVi: 'Những lỗi phổ biến nhất khi dùng `useEffect` trong React là gì (Stale Closure, Infinite Loop, Race Condition) và cách phòng tránh?',
+        answerVi: `* **Stale Closure:** Hàm bên trong \`useEffect\` đọc giá trị state/prop cũ do thiếu khai báo trong dependency array. *Cách tránh:* khai báo đủ dependencies hoặc dùng functional update \`setCount(c => c + 1)\`.
+* **Infinite Loop:** Đặt một object/array/function được tạo mới mỗi lần render vào dependency array, hoặc gọi \`setState\` vô điều kiện bên trong effect khi chính state đó nằm trong dependencies. *Cách tránh:* memoize reference bằng \`useMemo\`/\`useCallback\` hoặc đẩy state cần thiết vào ref/functional update.
+* **Race Condition khi fetch API:** User gõ search hoặc đổi tab nhanh (ID=1 → ID=2), nhưng request của ID=1 trả về muộn hơn và ghi đè UI của ID=2. *Cách tránh:* dùng \`AbortController\` (hoặc cờ \`ignore = true\`) trong hàm cleanup của \`useEffect\`, hoặc tốt hơn là dùng **TanStack Query** (tự động quản lý cache key, cancellation, \`staleTime\` và deduplication).
+* **Lạm dụng \`useEffect\` cho derived state:** Không dùng \`useEffect\` chỉ để \`setState\` đồng bộ theo props (gây render 2 lần liên tiếp); hãy tính trực tiếp trong thân hàm render hoặc dùng \`useMemo\`.`,
+        questionEn: 'What are the most common React `useEffect` pitfalls (Stale Closure, Infinite Loop, Race Condition) and how do you avoid them?',
+        answerEn: `* **Stale Closure:** A callback inside \`useEffect\` reads outdated state/props because dependencies were omitted. *Fix:* declare complete dependencies or use functional updates like \`setCount(c => c + 1)\`.
+* **Infinite Loop:** Passing a newly created object/array/function on every render into the dependency array, or unconditionally calling \`setState\` inside an effect that depends on that same state. *Fix:* stabilize references with \`useMemo\`/\`useCallback\` or use functional updates/refs.
+* **Race Condition on API Fetch:** When a user types or switches tabs quickly (ID=1 → ID=2), the slower response for ID=1 can resolve later and overwrite ID=2's UI. *Fix:* abort in-flight requests with \`AbortController\` (or an \`ignore\` flag) in the cleanup function, or prefer **TanStack Query** (handles cache keys, request cancellation, \`staleTime\`, and deduplication out of the box).
+* **Derived-State Anti-Pattern:** Never use \`useEffect\` just to compute derived state from props (causes an extra render pass); compute during render or use \`useMemo\`.`,
       },
       {
-        question: 'React Server Components (RSC) giải quyết bài toán gì và khác với SSR truyền thống như thế nào?',
-        answer: `- SSR truyền thống: Server render thành chuỗi HTML để hiển thị nhanh lần đầu, nhưng trình duyệt VẪN phải tải toàn bộ JavaScript bundle của các component đó về để thực hiện Hydration.
-- React Server Components (RSC): Chỉ chạy duy nhất trên server, có thể truy cập trực tiếp Database/FileSystem và mã nguồn cùng các thư viện nặng của RSC (như trình parse Markdown, syntax highlighter) có kích thước JS bundle gửi xuống trình duyệt bằng 0. Chỉ những phần cần tương tác (onClick, useState, useEffect) mới đánh dấu 'use client'.`,
+        upgradeVersion: '9',
+        questionVi: 'React Server Components (RSC) giải quyết bài toán gì và khác với SSR truyền thống như thế nào?',
+        answerVi: `* **SSR truyền thống:** Server render thành chuỗi HTML để hiển thị nhanh lần đầu, nhưng trình duyệt **VẪN phải tải toàn bộ JS bundle** của các component đó về để thực hiện Hydration.
+* **React Server Components (RSC):** Chỉ chạy duy nhất trên server, có thể truy cập trực tiếp Backend/Database/env nội bộ mà **không gửi JS bundle xuống client** (các thư viện nặng như parse Markdown, syntax highlighter nằm trên server hoàn toàn với 0 KB client JS).
+* **Khi nào phải dùng Client Component (\`'use client'\`):** Khi cần event handler (\`onClick\`, \`onChange\`), React hooks (\`useState\`, \`useEffect\`), hoặc browser APIs (\`window\`, \`localStorage\`).
+* **Hydration Mismatch:** Xảy ra khi HTML server render khác kết quả render lần đầu ở client — thường do dùng \`Date.now()\`, \`Math.random()\`, \`window.innerWidth\`, hoặc format timezone khác nhau giữa server và trình duyệt.`,
+        questionEn: 'What problem do React Server Components (RSC) solve, and how do they differ from traditional SSR and Client Components?',
+        answerEn: `* **Traditional SSR:** Renders HTML on the server for a fast first paint, but the browser **still downloads the full JS bundle** for those components to hydrate them.
+* **React Server Components (RSC):** Execute only on the server, can directly access backend services/databases/internal env vars, and ship **0 KB of component JS** to the browser (heavy dependencies like Markdown parsers or syntax highlighters stay server-side).
+* **When Client Components (\`'use client'\`) are required:** Whenever you need event handlers (\`onClick\`, \`onChange\`), React hooks (\`useState\`, \`useEffect\`), or browser APIs (\`window\`, \`localStorage\`).
+* **Hydration Mismatch:** Occurs when server-rendered HTML differs from the initial client render — commonly caused by \`Date.now()\`, \`Math.random()\`, \`window.innerWidth\`, or differing server/client timezones.`,
       },
       {
         question: 'What is the Virtual DOM?',
@@ -1134,14 +1153,22 @@ An uncontrolled component manages its value internally in the DOM, and we can ac
 I prefer controlled components for forms that need validation, dynamic updates, or synchronization with application state.`,
       },
       {
-        question: 'When do you use Context, Zustand, and TanStack Query?',
-        answer: `Context is useful for sharing relatively stable values, such as theme or locale.
+        replaces: ['When do you use Context, Zustand, and TanStack Query?'],
+        upgradeVersion: '9',
+        questionVi: 'Khi nào dùng TanStack Query, khi nào dùng Zustand/Pinia hoặc Context, và khi nào dùng URL state hay local state?',
+        answerVi: `Phân tách rõ 4 loại state theo nguồn dữ liệu và vòng đời:
 
-Zustand is useful for managing client-side application state.
+* **Server State → TanStack Query:** Dữ liệu từ Backend cần caching, background refetch, pagination, retry, deduplication và đồng bộ sau mutation (ví dụ danh sách giao dịch, hồ sơ nhân viên).
+* **Client Global State → Zustand / Pinia (hoặc Context cho giá trị ít đổi):** State thuần UI dùng chung nhiều màn hình như theme, active trading account, sidebar open/close, hoặc transient state từ WebSocket. *(Context phù hợp với giá trị ít thay đổi như locale/theme; còn state đổi liên tục nên dùng Zustand với selector nhỏ để tránh re-render rộng).*
+* **URL State → Query Params (\`?page=2&status=open&sort=desc\`):** Filter, sort, pagination, tab đang chọn — giúp user share link và refresh trang không mất trạng thái.
+* **Form / Local State → \`useState\` / React Hook Form + Zod:** Input đang nhập trên form hoặc UI toggle cục bộ trong 1 component.`,
+        questionEn: 'When do you use TanStack Query, Zustand/Pinia, Context, URL state, or local state?',
+        answerEn: `Separate state into four clear categories by ownership and lifecycle:
 
-TanStack Query is designed for server state management, including API fetching, caching, retries, and background refetching.
-
-I choose the solution based on the type of data and the requirements of the application.`,
+* **Server State → TanStack Query:** Backend-owned data needing caching, background refetching, pagination, retries, deduplication, and mutation invalidation (e.g., transaction tables, employee lists).
+* **Client Global State → Zustand / Pinia (or Context for low-frequency values):** Cross-screen UI state such as theme, active trading account, sidebar toggle, or transient WebSocket state. *(Use React Context for stable values like locale/theme; use Zustand with granular selectors for frequently changing state to avoid broad re-renders).*
+* **URL State → Query Params (\`?page=2&status=open&sort=desc\`):** Filters, sorting, pagination, and active tabs so links are shareable and survive page refreshes.
+* **Form / Local State → \`useState\` / React Hook Form + Zod:** Unsubmitted form inputs and component-local UI toggles.`,
       },
     ],
   },
@@ -1235,19 +1262,40 @@ I prefer measuring performance before and after optimization instead of making a
   * *Prevention:* Set cookie flags \`SameSite=Lax\` or \`Strict\` + \`Secure\`, require **CSRF Tokens** (Double Submit Cookie or Synchronizer Token) on mutating requests (\`POST/PUT/DELETE\`), and enforce step-up authentication (OTP/PIN/Biometric) for critical financial actions.`,
       },
       {
-        question: 'Sự khác biệt cốt lõi giữa React và Vue 3 là gì? Bạn áp dụng kinh nghiệm giữa hai bên ra sao?',
-        answer: `* **Cơ chế Reactivity:** Vue 3 dùng **JS Proxy** để theo dõi phụ thuộc tự động ở mức chi tiết (fine-grained reactivity) — chỉ phần template nào phụ thuộc đúng biến đó mới cập nhật, ít phải tự tay memoize. React đi theo hướng **immutable + re-render theo cây** (chạy lại function component rồi diff Virtual DOM).
+        upgradeVersion: '9',
+        questionVi: 'Sự khác biệt cốt lõi giữa React và Vue 3 là gì? Bạn áp dụng kinh nghiệm giữa hai bên ra sao?',
+        answerVi: `* **Cơ chế Reactivity & Rendering:**
+  * **Vue 3** dùng **JS Proxy** để theo dõi phụ thuộc tự động ở mức chi tiết (*fine-grained reactivity*) — chỉ component/effect phụ thuộc đúng thuộc tính thay đổi mới cập nhật, ít phải memoize thủ công.
+  * **React** dùng **immutable state + re-render theo subtree** từ component đổi state rồi diff Virtual DOM (cần chú ý \`useMemo\`, \`useCallback\`, \`React.memo\` hoặc **React Compiler** khi tối ưu các component nặng).
 * **Hệ sinh thái & Triết lý:** Vue/Nuxt theo hướng *batteries-included* (Pinia, Vue Router, Nuxt SSR/auto-import đồng bộ). React linh hoạt hơn, tự chọn stack (Zustand, TanStack Query, React Hook Form, Zod).
-* **Lợi thế của bản thân:** Làm tốt cả hai giúp nắm chắc bản chất component architecture và state flow, nên khi tiếp cận **Framework nội bộ của JITS**, sẽ đọc hiểu kiến trúc và thích nghi nhanh hơn nhiều so với người chỉ biết một công cụ.`,
+* **Lợi thế của bản thân:** Làm tốt cả hai giúp nắm chắc bản chất component architecture và state flow, nên khi tiếp cận codebase mới (hoặc framework nội bộ của công ty), mình đọc hiểu kiến trúc và thích nghi rất nhanh.`,
+        questionEn: 'What are the core differences between React and Vue 3 (reactivity & rendering), and how do you apply your experience across both?',
+        answerEn: `* **Reactivity & Rendering Model:**
+  * **Vue 3** uses **JS Proxies** for automatic *fine-grained reactivity* — only components/effects reading the exact mutated property re-run, requiring minimal manual memoization.
+  * **React** uses **immutable state + subtree re-rendering** from the updated component down, diffing the Virtual DOM (relying on \`useMemo\`, \`useCallback\`, \`React.memo\`, or the **React Compiler** for heavy subtrees).
+* **Ecosystem & Philosophy:** Vue/Nuxt is *batteries-included* (Pinia, Vue Router, Nuxt SSR). React favors composable libraries (Zustand, TanStack Query, React Hook Form, Zod).
+* **Practical Advantage:** Shipping production apps in both teaches the underlying principles of state flow and component boundaries, allowing fast onboarding onto any new codebase or internal framework.`,
       },
       {
-        question: 'Hãy giải thích cơ chế `postMessage` bridge giữa Nuxt 3 và React Terminal trong CV của bạn. Bạn xử lý bảo mật và đồng bộ ra sao?',
-        answer: `* **Bài toán:** Client Portal viết bằng Nuxt 3 nhúng Trading Terminal viết bằng React (qua iframe), cần đồng bộ token/auth, tài khoản đang chọn, ngôn ngữ, theme và điều hướng mà không phải reload trang.
-* **Thiết kế giao thức:** Định nghĩa schema message thống nhất (dạng \`{ type, payload, requestId, timestamp }\`) bằng TypeScript ở cả hai đầu, có cơ chế handshake (\`READY\` / \`ACK\`) để đảm bảo iframe đã tải xong mới gửi dữ liệu khởi tạo, tránh race condition.
-* **Bảo mật (rất quan trọng với Fintech):**
-  * Tuyệt đối **không dùng \`targetOrigin = '*'\`**, luôn chỉ định chính xác domain đích khi gửi.
-  * Phía nhận luôn **validate \`event.origin\`** so với whitelist trước khi xử lý message.
-  * Không gửi dữ liệu quá nhạy cảm không cần thiết; validate cấu trúc payload (bằng Zod/type guard) để tránh lỗi runtime hoặc injection.`,
+        upgradeVersion: '9',
+        questionVi: 'Hãy giải thích cơ chế `postMessage` bridge giữa Nuxt 3 và React Terminal trong CV của bạn. Bạn xử lý bảo mật và đồng bộ ra sao?',
+        answerVi: `* **Bài toán:** Client Portal viết bằng Nuxt 3 nhúng Trading Terminal viết bằng React (qua iframe), cần đồng bộ auth/token refresh, tài khoản đang chọn, ngôn ngữ, theme và điều hướng mà không phải reload trang.
+* **Bảo mật (Security — cực kỳ quan trọng với Fintech):**
+  * Tuyệt đối **không dùng \`targetOrigin = '*'\`** khi gửi token hay dữ liệu nhạy cảm; luôn chỉ định chính xác origin đích.
+  * Phía nhận luôn **validate \`event.origin\`** so với whitelist ở cả 2 phía trước khi xử lý message.
+  * Validate cấu trúc payload bằng **Zod / TypeScript type guard** để tránh lỗi runtime hoặc injection.
+* **Độ tin cậy (Reliability & Sync):**
+  * Có cơ chế **handshake (\`READY\` / \`ACK\`)** khi iframe mount xong để tránh mất message khởi tạo đầu tiên (race condition).
+  * Đồng bộ **token refresh** giữa Portal và Terminal, và dùng \`requestId\` cho các giao tiếp theo mẫu request/response.`,
+        questionEn: 'Explain the `postMessage` bridge between the Nuxt 3 Client Portal and the React Trading Terminal on your CV. How did you handle security and synchronization?',
+        answerEn: `* **Problem:** The Nuxt 3 Client Portal embedded a React Trading Terminal inside an iframe and needed to sync auth/token refreshes, active trading account, locale, theme, and navigation without full page reloads.
+* **Security:**
+  * Never pass \`targetOrigin = '*'\` when sending tokens or sensitive payloads; always specify the exact target origin.
+  * Strictly validate \`event.origin\` against an allowlist on **both** sender and receiver sides.
+  * Validate every incoming payload schema with **Zod / TypeScript type guards** to prevent malformed messages or injection bugs.
+* **Reliability & Sync:**
+  * Implemented a **\`READY\` / \`ACK\` handshake** once the iframe mounted to avoid dropping initial messages.
+  * Synchronized **token refresh** across both apps and attached a \`requestId\` whenever a request/response correlation was needed.`,
       },
     ],
   },
@@ -1282,6 +1330,26 @@ I prefer measuring performance before and after optimization instead of making a
 - Tại sao AI Streaming ưu tiên SSE:
   1. Tương tác với LLM có bản chất bất đối xứng: Client gửi 1 request POST ngắn (prompt), còn Server stream từng token về.
   2. SSE hoạt động hoàn toàn trên HTTP/HTTPS chuẩn: tận dụng sẵn Auth middleware, HTTP/2 multiplexing, dễ đi qua corporate firewall/proxy/load balancer hơn WebSocket và không tốn chi phí duy trì kết nối stateful khi người dùng đang không chat.`,
+      },
+      {
+        questionVi: 'So sánh Offset Pagination và Cursor (Keyset) Pagination: ưu nhược điểm và khi nào chọn loại nào?',
+        answerVi: `| Tiêu chí | Offset Pagination (\`LIMIT / OFFSET\`) | Cursor / Keyset Pagination (\`WHERE (created_at, id) < (...)\`) |
+| --- | --- | --- |
+| **Cách hoạt động** | Bỏ qua \`N\` dòng đầu rồi lấy \`K\` dòng | Dùng con trỏ từ bản ghi cuối cùng trên cột có index |
+| **Hiệu năng trang sâu** | Chậm dần (\`O(offset + limit)\`) vì DB vẫn phải scan & bỏ qua các dòng đầu | Ổn định (\`O(log N)\`) nhờ B-Tree index seek |
+| **Tính ổn định dữ liệu** | Dễ bị **trùng hoặc sót dòng** nếu có bản ghi mới chèn vào khi user đang chuyển trang | Không bị trôi/trùng dòng khi dữ liệu thay đổi liên tục |
+| **Nhảy trang (Jump to page 10)** | Hỗ trợ dễ dàng | Không nhảy thẳng tới trang bất kỳ |
+
+* **Khi nào chọn:** Dùng **Offset** cho bảng admin/báo cáo ít biến động và cần đánh số trang \`1, 2, 3...\`. Dùng **Cursor** (trên cặp index duy nhất như \`(created_at, id)\`) cho notification feed, lịch sử giao dịch, infinite scroll hoặc bảng dữ liệu lớn.`,
+        questionEn: 'Compare Offset Pagination vs Cursor (Keyset) Pagination: pros, cons, and when to choose each?',
+        answerEn: `| Criteria | Offset Pagination (\`LIMIT / OFFSET\`) | Cursor / Keyset Pagination (\`WHERE (created_at, id) < (...)\`) |
+| --- | --- | --- |
+| **Mechanism** | Skips \`N\` rows and returns \`K\` rows | Seeks from the last seen indexed cursor |
+| **Deep-page performance** | Degrades (\`O(offset + limit)\`) as DB scans and discards skipped rows | Constant index seek (\`O(log N)\`) via B-Tree |
+| **Consistency on live data** | Prone to **duplicate or skipped rows** when new items are inserted mid-browse | Stable, zero row drift on active feeds |
+| **Random page jump** | Easy (\`Page 10\`) | Forward/backward relative navigation only |
+
+* **When to choose:** Use **Offset** for back-office tables with relatively static data where numbered pages (\`1, 2, 3...\`) are required. Use **Cursor** (on a deterministic indexed tie-breaker like \`(created_at, id)\`) for notification feeds, transaction histories, infinite scroll, and large datasets.`,
       },
     ],
   },
@@ -1330,12 +1398,43 @@ I prefer measuring performance before and after optimization instead of making a
 - Trade-off của Index: Mỗi khi thực hiện INSERT, UPDATE hoặc DELETE trên bảng, Database phải tốn thêm chi phí CPU và I/O đĩa để cập nhật lại tất cả các cây Index liên quan, đồng thời tốn thêm dung lượng lưu trữ. Do đó chỉ đánh Index trên các cột thực sự xuất hiện trong mệnh đề WHERE, JOIN ON và ORDER BY.`,
       },
       {
-        question: 'Lỗi N+1 Query là gì, thường phát sinh khi nào và cách khắc phục trong ORM (Drizzle / Prisma / SQLAlchemy)?',
-        answer: `- Bản chất: Thay vì chạy 1 hoặc 2 câu SQL để lấy danh sách cha và toàn bộ danh sách con, code lại chạy 1 câu query lấy N bản ghi cha, rồi dùng vòng lặp for chạy thêm N câu query nữa để lấy bản ghi con cho từng cha (tổng cộng N+1 lần round-trip tới DB).
-- Hậu quả: Khi N = 100, API phải chờ 101 lần kết nối mạng tới DB, làm tăng độ trễ lên hàng chục lần.
-- Cách khắc phục:
-  1. Dùng SQL JOIN trong 1 câu truy vấn duy nhất.
-  2. Hoặc chạy đúng 2 câu truy vấn: Câu 1 lấy danh sách cha, gom mảng parentIds, rồi câu 2 lấy toàn bộ con bằng WHERE parent_id IN (...parentIds) và ghép (map) lại trên bộ nhớ ứng dụng (đây chính là cách project Learning Road đang áp dụng trong loadCourses).`,
+        upgradeVersion: '9',
+        questionVi: 'Lỗi N+1 Query là gì, thường phát sinh khi nào và cách khắc phục trong ORM (Drizzle / Prisma / SQLAlchemy)?',
+        answerVi: `* **Bản chất:** Thay vì chạy 1–2 câu SQL để lấy danh sách cha và toàn bộ danh sách con, code chạy 1 query lấy \`N\` bản ghi cha rồi vòng lặp truy cập relationship bắn thêm \`N\` query lấy con (tổng \`N+1\` round-trip tới DB). Khi \`N = 100\`, API phải chờ 101 lần round-trip làm tăng độ trễ lên hàng chục lần.
+* **Lưu ý đặc biệt với SQLAlchemy 2.0 Async:** Lazy loading mặc định trong async session sẽ ném lỗi **\`MissingGreenlet\`** vì SQLAlchemy không cho phép implicit I/O ngầm bên trong event loop.
+* **Cách khắc phục:**
+  1. **Eager loading tường minh** trong SQLAlchemy 2.0: dùng \`selectinload(...)\` cho quan hệ \`one-to-many\` (tránh nhân bản dòng như \`JOIN\`), và \`joinedload(...)\` cho \`many-to-one\`.
+  2. Hoặc viết **query projection** chọn đúng cột cần thiết / dùng SQL \`JOIN\`.
+  3. Hoặc chạy đúng **2 query**: lấy cha → gom \`parentIds\` → lấy con bằng \`WHERE parent_id IN (...)\` và map trên bộ nhớ (như \`loadCourses\` trong Learning Road).`,
+        questionEn: 'What is the N+1 Query problem, when does it happen, and how do you detect and fix it in ORMs (SQLAlchemy 2.0 async / Drizzle / Prisma)?',
+        answerEn: `* **Definition:** Instead of executing 1–2 SQL queries for parent and child records, code runs 1 query for \`N\` parents and then triggers \`N\` additional queries inside a loop when accessing child relationships (\`N+1\` DB round-trips).
+* **SQLAlchemy 2.0 Async Catch:** Default lazy loading inside an async session raises **\`MissingGreenlet\`** because SQLAlchemy forbids implicit I/O on the event loop.
+* **How to Fix:**
+  1. Use **explicit eager loading** in SQLAlchemy 2.0: \`selectinload(...)\` for \`one-to-many\` relationships (avoids row multiplication from joins), and \`joinedload(...)\` for \`many-to-one\`.
+  2. Use **column projections** selecting only needed fields or an explicit SQL \`JOIN\`.
+  3. Or batch into **2 queries**: fetch parents → collect \`parentIds\` → fetch children with \`WHERE parent_id IN (...)\` and map in memory.`,
+      },
+      {
+        questionVi: 'PostgreSQL Indexing: Khi nào Index KHÔNG được sử dụng dù đã tạo? Composite Index `(tenant_id, created_at)` khác `(created_at, tenant_id)` thế nào?',
+        answerVi: `* **Composite Index & Nguyên tắc Leftmost Prefix:**
+  * Index \`(tenant_id, created_at)\` hỗ trợ rất tốt cho \`WHERE tenant_id = ?\` và \`WHERE tenant_id = ? AND created_at > ?\`.
+  * Ngược lại, nếu query **chỉ lọc** \`WHERE created_at > ?\` (bỏ qua cột đầu \`tenant_id\`), B-Tree index \`(tenant_id, created_at)\` hầu như không hiệu quả; tương tự, đổi thứ tự thành \`(created_at, tenant_id)\` sẽ tệ hơn nhiều cho hệ thống multi-tenant nơi mọi query đều lọc \`tenant_id\` trước.
+* **Khi nào Index KHÔNG được PostgreSQL sử dụng:**
+  1. Bọc hàm quanh cột có index (ví dụ \`WHERE LOWER(email) = '...'\` mà không tạo functional index \`ON users (LOWER(email))\`).
+  2. Dùng wildcard ở đầu như \`LIKE '%abc%'\` trên B-Tree thường (cần GIN trigram \`pg_trgm\` nếu muốn search substring).
+  3. **Selectivity thấp** (ví dụ cột \`boolean\` chỉ có true/false chiếm >20–30% bảng) hoặc **bảng quá nhỏ** → query planner chủ động chọn \`Seq Scan\` vì nhanh hơn đọc index + heap.
+  4. Ép kiểu ngầm (type mismatch) khiến planner không dùng index.
+* **Cách kiểm chứng:** Luôn chạy \`EXPLAIN (ANALYZE, BUFFERS)\` để xem thực tế dùng \`Index Scan\` / \`Index Only Scan\` hay \`Seq Scan\` và lượng shared blocks đã đọc.`,
+        questionEn: 'PostgreSQL Indexing: When is an existing index NOT used, and how does composite index `(tenant_id, created_at)` differ from `(created_at, tenant_id)`?',
+        answerEn: `* **Composite Index & Leftmost Prefix Rule:**
+  * \`(tenant_id, created_at)\` accelerates both \`WHERE tenant_id = ?\` and \`WHERE tenant_id = ? AND created_at > ?\`.
+  * If a query filters only \`WHERE created_at > ?\` (skipping the leading \`tenant_id\` column), \`(tenant_id, created_at)\` cannot be used efficiently for a range scan; conversely, \`(created_at, tenant_id)\` is a poor fit for multi-tenant apps where every query scopes by \`tenant_id\` first.
+* **When PostgreSQL Skips an Index:**
+  1. Wrapping the indexed column in a function (e.g., \`WHERE LOWER(email) = '...'\` without a matching functional index).
+  2. Leading-wildcard patterns like \`LIKE '%abc%'\` on a standard B-Tree (requires \`pg_trgm\` GIN index).
+  3. **Low selectivity** (e.g., a \`boolean\` matching a large fraction of rows) or a **small table** where \`Seq Scan\` is cheaper than random index + heap I/O.
+  4. Implicit type casting mismatches on the predicate.
+* **Verification:** Always inspect actual query plans with \`EXPLAIN (ANALYZE, BUFFERS)\`.`,
       },
       {
         question: 'Giải thích ACID trong Transaction và cách xử lý Race Condition khi hai người dùng cùng cập nhật một bản ghi (ví dụ: trừ số dư hoặc đặt chỗ cuối cùng).',
@@ -1400,19 +1499,33 @@ I mainly use these types when working with data models, API requests, and busine
       },
       {
         replaces: ['What is FastAPI?'],
-        upgradeVersion: '7',
+        upgradeVersion: '9',
         questionVi: 'FastAPI có điểm gì mạnh? `async def` và `def` trong FastAPI khác nhau ra sao?',
-        answerVi: `* **Điểm mạnh của FastAPI:** Hiệu năng cao (xây trên Starlette & ASGI), tích hợp sẵn **Pydantic** để validate và serialize dữ liệu tự động qua Python type hints, tự động sinh tài liệu **OpenAPI/Swagger** (giúp Frontend sinh code type-safe client bằng công cụ như Orval rất nhanh), và có hệ thống Dependency Injection gọn gàng.
+        answerVi: `* **Điểm mạnh của FastAPI:** Hiệu năng cao (xây trên Starlette & ASGI), tích hợp sẵn **Pydantic** để validate và serialize dữ liệu tự động qua Python type hints, tự động sinh tài liệu **OpenAPI/Swagger** (giúp Frontend sinh code type-safe client bằng công cụ như Orval rất nhanh), và có hệ thống Dependency Injection (\`Depends\`) gọn gàng.
 * **\`async def\` vs \`def\`:**
-  * Dùng \`async def\` khi bên trong gọi các thao tác I/O bất đồng bộ hỗ trợ \`await\` (như \`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — chạy trực tiếp trên Event Loop chính.
-  * Dùng \`def\` thường khi bên trong dùng thư viện đồng bộ/blocking (như \`requests\`, driver DB sync) — FastAPI sẽ tự động chạy hàm đó trong một **external threadpool** để không làm block Event Loop chính.
-  * *Lỗi kinh điển cần tránh:* Khai báo \`async def\` nhưng bên trong lại gọi hàm blocking (như \`time.sleep\` hay query DB đồng bộ) — sẽ làm treo toàn bộ worker.`,
+  * Dùng \`async def\` khi toàn bộ thao tác I/O bên trong hỗ trợ \`await\` (\`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — chạy trực tiếp trên **main Event Loop**. *Lỗi kinh điển cần tránh:* gọi hàm blocking/sync (như \`time.sleep\`, \`requests.get\`, driver DB sync) bên trong \`async def\` sẽ làm **treo toàn bộ event loop** cho mọi request đồng thời khác!
+  * Dùng \`def\` thường khi bên trong dùng thư viện đồng bộ/blocking — FastAPI tự động đẩy sang **external threadpool** (AnyIO worker threads) để không block Event Loop chính.
+* **Tác vụ CPU-bound nặng:** Do Python có **GIL**, các tác vụ nặng CPU (như hash argon2id hay xử lý file lớn) không nên chạy trực tiếp trên event loop mà phải đẩy sang background worker (Kafka/Celery/FastStream) hoặc \`ProcessPoolExecutor\` / threadpool phù hợp.`,
         questionEn: 'What are the key strengths of FastAPI, and how do `async def` and `def` differ in FastAPI?',
-        answerEn: `* **Key strengths of FastAPI:** High performance (built on Starlette & ASGI), built-in **Pydantic** validation and serialization via Python type hints, automatic **OpenAPI/Swagger** documentation (making it easy to generate type-safe frontend clients with tools like Orval), and clean Dependency Injection.
+        answerEn: `* **Key strengths of FastAPI:** High performance (built on Starlette & ASGI), built-in **Pydantic** validation and serialization via Python type hints, automatic **OpenAPI/Swagger** documentation (enabling type-safe client generation with tools like Orval), and clean Dependency Injection (\`Depends\`).
 * **\`async def\` vs \`def\`:**
-  * Use \`async def\` when performing asynchronous I/O with \`await\`-compatible libraries (\`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — runs directly on the main Event Loop.
-  * Use regular \`def\` when calling synchronous/blocking libraries (\`requests\`, sync DB drivers) — FastAPI automatically runs it in an **external threadpool** so the main Event Loop is not blocked.
-  * *Classic pitfall to avoid:* Declaring \`async def\` while calling blocking code inside (such as \`time.sleep\` or a sync DB query), which freezes the entire worker.`,
+  * Use \`async def\` when all I/O inside uses \`await\`-compatible libraries (\`asyncpg\`, \`httpx\`, \`redis.asyncio\`) — runs directly on the **main Event Loop**. *Classic pitfall:* calling blocking/sync code (\`time.sleep\`, \`requests.get\`, sync DB drivers) inside \`async def\` **freezes the entire event loop** for all concurrent requests!
+  * Use regular \`def\` when calling synchronous/blocking libraries — FastAPI automatically offloads it to an **external threadpool** (AnyIO worker threads) so the main Event Loop stays responsive.
+* **Heavy CPU-Bound Tasks:** Because of Python's **GIL**, heavy CPU work (e.g., argon2id hashing or large data processing) should be offloaded to background workers (Kafka/Celery/FastStream) or a \`ProcessPoolExecutor\` / dedicated pool rather than blocking the event loop.`,
+      },
+      {
+        questionVi: 'Dependency Injection (`Depends`) trong FastAPI hoạt động thế nào? Bạn dùng nó cho những việc gì?',
+        answerVi: `* **Cơ chế hoạt động:** \`Depends\` khai báo các phụ thuộc ngay trong signature của route/dependency khác. FastAPI tự động resolve đồ thị phụ thuộc (kèm cache theo scope trong cùng request), chạy setup trước handler và teardown sau khi handler xong.
+* **Các ứng dụng thực tế:**
+  1. **Quản lý vòng đời tài nguyên bằng \`yield\`:** Ví dụ \`get_session\` mở \`AsyncSession\`, \`yield\` vào service rồi tự động commit/rollback và đóng session khi xong request (lưu ý dùng \`scope="function"\` nếu muốn DB commit hoàn tất trước khi gửi HTTP response).
+  2. **Authentication & Authorization:** \`get_current_user\` / \`IdentityDep\` giải mã \`wp_session\` cookie từ DB để lấy \`tenant_id\` và \`user\`, sau đó truyền vào các policy kiểm tra quyền.
+  3. **Dễ viết Unit/Integration Test:** Khi test có thể thay thế DB thật hoặc external client (MinIO/Resend/AI) cực gọn bằng \`app.dependency_overrides[dep] = mock_dep\`.`,
+        questionEn: 'How does Dependency Injection (`Depends`) work in FastAPI, and what do you use it for?',
+        answerEn: `* **How It Works:** \`Depends\` declares dependencies directly in route or nested dependency signatures. FastAPI resolves the dependency graph (caching per scope within a request), runs setup before the handler, and executes teardown afterward.
+* **Practical Use Cases:**
+  1. **Resource Lifecycle via \`yield\`:** e.g., \`get_session\` opens an \`AsyncSession\`, yields it to the handler, and commits/rolls back and closes cleanly afterward (using \`scope="function"\` when commit must complete before flushing the HTTP response).
+  2. **Authentication & Authorization:** \`get_current_user\` / \`IdentityDep\` resolves the \`wp_session\` cookie from PostgreSQL to extract \`tenant_id\` and user identity, feeding domain authorization policies.
+  3. **Clean Testing:** Tests can swap out real databases or external services cleanly via \`app.dependency_overrides[dep] = mock_dep\`.`,
       },
       {
         question: 'What is ORM? What is SQLAlchemy?',
@@ -1469,12 +1582,57 @@ It helps organize database models, queries, and database interactions.`,
 - Ở phía Backend TypeScript/Python, luôn validate lại kết quả bằng Zod (schema.safeParse) hoặc Pydantic trước khi lưu DB hoặc trả về cho Frontend; nếu parse thất bại thì có cơ chế tự động gửi lỗi schema cho model sửa lại (self-correction retry tối đa 1-2 lần) hoặc trả về fallback an toàn.`,
       },
       {
-        question: 'Trong phỏng vấn, khi nhà tuyển dụng hỏi: "Bạn sử dụng AI như thế nào trong quy trình làm việc hàng ngày?", bạn nên trả lời thế nào để ghi điểm cao nhất?',
-        answer: `- Tránh trả lời kiểu thụ động ("Em copy đề bài cho AI viết rồi dán vào chạy thử").
-- Công thức trả lời chuẩn Middle/Senior:
-  1. Tôi tự nắm quyền thiết kế kiến trúc, Data Schema và hợp đồng API (Types/Zod) trước.
-  2. Tôi dùng AI để tăng tốc các việc tốn thời gian: sinh boilerplate code theo đúng pattern đã định sẵn, viết các bộ test cases (bao gồm edge cases), gợi ý tối ưu câu SQL phức tạp và viết tài liệu.
-  3. Tôi kiểm soát chất lượng bằng 3 chốt chặn: đọc hiểu và review từng diff như review PR của đồng nghiệp, kiểm tra bảo mật/hiệu năng, và chạy tự động typecheck + lint + integration test trước khi commit.`,
+        upgradeVersion: '9',
+        questionVi: 'Trong phỏng vấn, khi nhà tuyển dụng hỏi: "Bạn sử dụng AI như thế nào trong quy trình làm việc hàng ngày?", bạn nên trả lời thế nào để ghi điểm cao nhất?',
+        answerVi: `* **Tránh trả lời thụ động:** Không dùng kiểu *"prompt bừa rồi copy-paste vào chạy thử"*.
+* **Quy trình có cấu trúc 4 bước (Spec → Context → Slice → Verify):**
+  1. **Spec & Design trước:** Tự nắm quyền thiết kế kiến trúc, Data Schema, API contract (Types/OpenAPI/Zod) và chốt các *Decisions needed* trước khi viết code.
+  2. **Context chuẩn:** Cung cấp đầy đủ quy ước dự án (\`AGENTS.md\`, ADRs, schema liên quan) và dùng CodeGraph kiểm tra symbol/call path để AI không đoán mò.
+  3. **Generate từng slice nhỏ:** Giao AI tăng tốc các phần tốn thời gian theo từng lát cắt nhỏ có thể kiểm chứng (boilerplate theo pattern sẵn có, bộ test cases/edge cases, tối ưu SQL, tài liệu).
+  4. **Human Diff Review + Automated Gates:** Đọc hiểu từng dòng diff như review PR đồng nghiệp, kiểm tra bảo mật/hiệu năng và bắt buộc vượt qua toàn bộ quality gates (\`typecheck\`, \`lint\`, unit/integration/E2E tests) trước khi commit.`,
+        questionEn: 'How do you use AI coding assistants in your daily engineering workflow without losing code quality?',
+        answerEn: `* **Avoid Passive Copy-Pasting:** Never prompt blindly and paste code just because it runs.
+* **Structured 4-Step Loop (Spec → Context → Slice → Verify):**
+  1. **Spec & Design First:** Own the architecture, data schema, and API contracts (Types/OpenAPI/Zod), resolving open design decisions before generating code.
+  2. **Grounded Context:** Feed explicit project rules (\`AGENTS.md\`, ADRs, relevant schemas) and trace real symbol/call paths so the assistant doesn't hallucinate.
+  3. **Incremental Thin Slices:** Generate small, verifiable slices (pattern-consistent boilerplate, edge-case tests, SQL optimization ideas, docs) rather than massive unreviewable diffs.
+  4. **Human Diff Review + Automated Gates:** Review every line of the diff like a teammate's PR for security and performance, and enforce automated gates (\`typecheck\`, \`lint\`, unit/integration/E2E tests) before committing.`,
+      },
+      {
+        questionVi: 'Những lỗi phổ biến nhất mà code do AI sinh ra thường mắc phải là gì, và bạn phát hiện chúng bằng cách nào?',
+        answerVi: `5 nhóm lỗi điển hình AI rất hay tạo ra khi thiếu kiểm soát:
+
+1. **Bỏ sót bảo mật & phân quyền:** Quên lọc \`tenant_id\` trong query, chỉ ẩn nút trên UI thay vì enforce quyền ở backend, hoặc log nhầm dữ liệu nhạy cảm (PII/token).
+2. **Lỗi hiệu năng ngầm:** Viết vòng lặp gây **N+1 query**, gọi hàm blocking/sync bên trong \`async def\` của FastAPI, hoặc tạo object/callback mới liên tục gây re-render React.
+3. **Hallucination / trộn API phiên bản cũ:** Dùng syntax SQLAlchemy 1.x thay vì 2.0, trộn Next.js Pages Router với App Router, hoặc bịa tên hàm/flag không tồn tại.
+4. **Gian lận để ép test xanh & over-engineering:** Tự thêm \`@ts-ignore\`, \`# type: ignore\`, \`eslint-disable\`, sửa hoặc skip test thay vì sửa bug thật, hoặc đẻ thêm lớp abstraction thừa thãi.
+5. **Thiếu edge cases thực tế:** Quên xử lý race condition, retry/idempotency, hoặc empty/error/loading state trên UI.
+
+* **Cách phát hiện:** Đọc diff có chủ đích săn các lỗi trên, kết hợp TypeScript strict / Pyright, ESLint / Ruff, tenant-isolation & integration tests với DB thật.`,
+        questionEn: 'What are the most common bugs or failure modes in AI-generated code, and how do you catch them?',
+        answerEn: `Five recurring failure modes in AI-generated code:
+
+1. **Omitted Security & Authorization:** Missing \`tenant_id\` filters in queries, enforcing permissions only in UI instead of backend APIs, or leaking PII/tokens in logs.
+2. **Hidden Performance Traps:** Loops causing **N+1 queries**, blocking/sync calls inside FastAPI \`async def\`, or unstable references causing excessive React re-renders.
+3. **Hallucinations / Stale API Versions:** Mixing SQLAlchemy 1.x with 2.0 syntax, Next.js Pages Router with App Router, or inventing non-existent options/methods.
+4. **Test Cheating & Over-Engineering:** Sneaking in \`@ts-ignore\`, \`# type: ignore\`, or \`eslint-disable\`, weakening/skipping tests instead of fixing bugs, or inventing unnecessary abstractions.
+5. **Missing Edge Cases:** Ignoring race conditions, retry/idempotency, or UI empty/loading/error states.
+
+* **How to Catch Them:** Targeted PR-style diff review combined with strict static analysis (TypeScript strict, Pyright, ESLint, Ruff) and real-DB integration & tenant-isolation tests.`,
+      },
+      {
+        questionVi: 'Nếu AI viết ra một đoạn code chạy đúng test nhưng rất phức tạp và khó đọc, bạn sẽ xử lý thế nào?',
+        answerVi: `* **Không bao giờ merge chỉ vì "nó chạy được":** Code được đọc và bảo trì nhiều hơn viết rất nhiều — chính mình là người chịu trách nhiệm trực tiếp nếu production gặp sự cố từ PR mình mở.
+* **Hành động cụ thể:**
+  1. Refactor lại cho đơn giản, phẳng (shallow nesting, early return) và đúng convention của dự án.
+  2. Tách nhỏ các hàm có trách nhiệm rõ ràng, loại bỏ abstraction thừa do AI tự chế.
+  3. Kiểm tra lại bộ test xem có đang assert đúng hành vi thực tế (behavior) không hay chỉ là mock rỗng cho qua, rồi mới chạy lại full quality gate trước khi merge.`,
+        questionEn: 'If AI writes code that passes all tests but is overly complex and hard to read, what would you do?',
+        answerEn: `* **Never merge just because "it works":** Code is read and maintained far more often than it is written — and as the PR author, I am directly accountable if that code fails in production.
+* **Concrete Steps:**
+  1. Refactor for clarity, shallow nesting, early returns, and adherence to project conventions.
+  2. Split overgrown logic into cohesive helpers and strip out unnecessary AI-invented abstractions.
+  3. Audit the tests to confirm they verify real behavior (not hollow mocks) before re-running the full quality gate and merging.`,
       },
     ],
   },
@@ -1612,9 +1770,20 @@ It helps organize database models, queries, and database interactions.`,
   * **AOF (Append-Only File):** Ghi lại từng lệnh thay đổi — an toàn dữ liệu cao hơn (thường cấu hình \`appendfsync everysec\`, rủi ro tối đa mất khoảng 1 giây dữ liệu) nhưng tốn I/O và dung lượng lớn hơn. Production thường bật kết hợp cả hai (hybrid RDB + AOF).`,
       },
       {
-        question: 'Giải thích luồng Event-Driven Notification trong CV của bạn (Kafka -> FastStream -> PostgreSQL -> Redis -> Socket.IO). Tại sao cần Redis Pub/Sub?',
-        answer: `* **Luồng dữ liệu:** Khi có sự kiện phát sinh từ hệ thống giao dịch (MT5/CRM), message được đẩy vào **Kafka**. Service Python dùng **FastStream** để consume event đó, map tài khoản giao dịch với user trong **PostgreSQL**, lưu thông báo xuống DB (để user xem lại lịch sử, đánh dấu đã đọc qua REST API có phân trang/lọc), rồi đẩy thông báo real-time tới đúng room của user qua **Socket.IO**.
-* **Tại sao cần Redis Pub/Sub?** Khi backend Socket.IO chạy nhiều instance (scale ngang), User A có thể đang kết nối vào Server 1 nhưng sự kiện lại được xử lý ở Server 2. **Redis Pub/Sub** đóng vai trò làm adapter trung gian để Server 2 phát tin sang Server 1, đảm bảo User A vẫn nhận được thông báo ngay lập tức.`,
+        replaces: [
+          'Giải thích luồng Event-Driven Notification trong CV của bạn (Kafka -> FastStream -> PostgreSQL -> Redis -> Socket.IO). Tại sao cần Redis Pub/Sub?',
+        ],
+        upgradeVersion: '9',
+        questionVi: 'Trong Notification Engine (Kafka → FastStream → PostgreSQL → Redis Pub/Sub → Socket.IO), luồng hoạt động thế nào? Xử lý duplicate event, multi-instance API và auth Socket.IO ra sao?',
+        answerVi: `* **Luồng dữ liệu:** Khi có sự kiện phát sinh từ hệ thống giao dịch (MT5/CRM), message được đẩy vào **Kafka**. Service Python dùng **FastStream** consume event đó, map tài khoản giao dịch với user trong **PostgreSQL**, lưu thông báo xuống DB (để user xem lại lịch sử, đánh dấu đã đọc qua REST API có phân trang/lọc), rồi broadcast real-time tới đúng room của user qua **Socket.IO**.
+* **Xử lý Duplicate Event (At-least-once delivery):** Kafka có thể gửi lặp khi consumer rebalance hoặc crash trước lúc commit offset. Giải pháp là thiết kế consumer **idempotent**: lưu \`event_id\` với ràng buộc \`UNIQUE\` trong PostgreSQL (hoặc \`INSERT ... ON CONFLICT DO NOTHING\`) để nếu nhận lặp thì bỏ qua an toàn, user không bao giờ nhận 2 thông báo giống nhau.
+* **Multi-instance Socket.IO (Tại sao cần Redis Pub/Sub?):** Khi backend Socket.IO chạy nhiều instance, User A có thể đang giữ kết nối WS ở Instance 1 nhưng consumer/API xử lý ở Instance 2. **Redis Pub/Sub** (Socket.IO Redis adapter) làm backplane đồng bộ để Instance 2 phát tin sang đúng room của User A trên Instance 1.
+* **Auth Socket.IO:** Verify session/token ngay lúc **handshake**, chỉ cho socket join vào room \`user:{userId}\` đã xác thực từ server, tuyệt đối không tin \`userId\` do client gửi lên.`,
+        questionEn: 'In the Notification Engine (Kafka → FastStream → PostgreSQL → Redis Pub/Sub → Socket.IO), how does the flow work, and how do you handle duplicate events, multi-instance APIs, and Socket.IO auth?',
+        answerEn: `* **End-to-End Flow:** Trading events (MT5/CRM) are published to **Kafka**. A Python **FastStream** consumer reads the event, resolves the user in **PostgreSQL**, persists the notification record (for history/read-state via paginated REST APIs), and pushes real-time updates to the user's **Socket.IO** room.
+* **Duplicate Events (At-least-once delivery):** Kafka can redeliver events during rebalances or crashes before offset commit. The consumer must be **idempotent**: store \`event_id\` with a PostgreSQL \`UNIQUE\` constraint (\`INSERT ... ON CONFLICT DO NOTHING\`) so duplicate deliveries are safely ignored without sending duplicate alerts.
+* **Multi-Instance Socket.IO (Why Redis Pub/Sub?):** When Socket.IO scales horizontally, User A may hold a WebSocket on Instance 1 while the event is processed on Instance 2. **Redis Pub/Sub** (Socket.IO Redis adapter) acts as the backplane broadcasting to User A's room across all instances.
+* **Socket.IO Auth:** Verify the session/token during the **handshake** and join only the server-resolved \`user:{userId}\` room — never trust a client-supplied \`userId\`.`,
       },
     ],
   },
@@ -1832,47 +2001,190 @@ Có 3 mô hình cô lập dữ liệu chính, việc chọn mô hình nào phụ
   {
     name: 'WorkPulse – Personal Project & System Design',
     category: 'Backend',
-    notes:
-      'Câu hỏi phỏng vấn xoay quanh dự án cá nhân WorkPulse (Next.js/React/TS + Python/FastAPI/SQLAlchemy/PostgreSQL + Kafka/Redis). Lưu ý luôn nêu rõ đây là personal project để trung thực về phạm vi triển khai.',
+    notesUpgradeVersion: '8',
+    notes: `Câu hỏi phỏng vấn chuyên sâu xoay quanh dự án cá nhân WorkPulse (Next.js/React/TS + Python/FastAPI/SQLAlchemy/PostgreSQL + Redis/Kafka/ClickHouse/MinIO + K8s). Lưu ý luôn nêu rõ đây là personal project để trung thực về phạm vi triển khai.
+
+Mẹo trả lời phỏng vấn:
+- Đừng kể hết mọi thứ cùng lúc: Khi được hỏi về WorkPulse, trả lời gọn trong 60–90 giây (bài toán + kiến trúc tổng thể + điểm tự hào nhất), rồi để interviewer tự chọn đào sâu vào phần họ quan tâm (Outbox, FastAPI async, Multi-tenancy, CDC, hay AI workflow).
+- Nhớ thuộc 2 câu chuyện thực tế đắt giá nhất:
+  1. Bug \`SessionDep\` \`scope="function"\` phát hiện nhờ k6 load test (201 check-in xong check-out nhận 404).
+  2. Cách kiểm soát chất lượng code AI bằng Spec + 26 ADRs + \`make check\` + phát hiện lỗi ngầm AI hay tạo.`,
     questions: [
       {
-        question: 'Can you introduce your WorkPulse project?',
-        answer: `WorkPulse is my personal project. It is a workforce management platform designed to support different business roles, including employees, managers, HR, finance, and administrators.
+        replaces: ['Can you introduce your WorkPulse project?'],
+        upgradeVersion: '8',
+        questionVi: 'Hãy giới thiệu nhanh về WorkPulse trong 1–2 phút. Bạn xây dựng nó để giải quyết bài toán gì?',
+        answerVi: `* **Tổng quan bài toán:** WorkPulse là nền tảng vận hành nhân sự đa tenant theo thời gian thực (**real-time, event-driven workforce platform**) — dự án cá nhân mình tự xây để giải quyết trọn vẹn luồng nghiệp vụ HR/Operations gồm: Organizations, Employees, Attendance (chấm công & live Command Center), Leave, Overtime, Payroll simulation, Notifications, Employee Documents, Recruitment, Performance và Analytics/Reports.
+* **Tư tưởng cốt lõi:** *"Mọi sự kiện nhân sự chỉ được ghi 1 lần vào nguồn sự thật (PostgreSQL), sau đó phát tán thành các event có version để mọi hệ thống phía sau (live board, notification, analytics, audit) tự dẫn xuất."*
+* **Lý do chọn Modular Monolith thay vì Microservices (ADR 0002):** Thay vì chia microservices sớm gây phức tạp vận hành, mình xây 1 **FastAPI modular monolith** chia chặt theo bounded context (\`apps/api/app/domains/<domain>/\`) kết hợp **5 background workers độc lập** (\`relay\`, \`realtime\`, \`notifications\`, \`payroll\`, \`cdc_sink\`). Tầng domain không import trực tiếp DB/Redis/Kafka/MinIO mà đi qua repository/port, nên vẫn dễ tách service sau này nếu cần.
 
-The platform includes modules such as attendance, scheduling, leave management, overtime, payroll simulation, recruitment, and analytics.
+---
+Mẹo: Trình bày gọn trong 60–90 giây (bài toán + kiến trúc tổng thể + điểm tự hào nhất), rồi để interviewer tự chọn đào sâu vào Outbox, FastAPI async, Multi-tenancy, CDC hay AI workflow.`,
+        questionEn: 'Can you briefly introduce WorkPulse in 1–2 minutes? What problem did you build it to solve?',
+        answerEn: `* **Overview:** WorkPulse is a **real-time, event-driven, multi-tenant workforce operations platform** — a personal project covering end-to-end HR and operations domains: Organizations, Employees, Attendance (check-in/out & live Command Center), Leave, Overtime, Payroll simulation, Notifications, Employee Documents, Recruitment, Performance, and Analytics/Reports.
+* **Core Philosophy:** *"Every workforce event is written once to the single source of truth (PostgreSQL), then fanned out as versioned events so downstream systems (live board, notifications, analytics, audit) derive their own views."*
+* **Why Modular Monolith over Microservices (ADR 0002):** Instead of splitting into microservices prematurely and taking on operational overhead, I built a single **FastAPI modular monolith** strictly partitioned by bounded context (\`apps/api/app/domains/<domain>/\`) paired with **5 independent background workers** (\`relay\`, \`realtime\`, \`notifications\`, \`payroll\`, \`cdc_sink\`). The domain layer never imports DB/Redis/Kafka/MinIO directly and goes through repository/port boundaries, making future service extraction straightforward if needed.
 
-For the frontend, I use Next.js, React, and TypeScript.
-
-For the backend, I use Python, FastAPI, SQLAlchemy, and PostgreSQL.
-
-I also explore event-driven architecture using Kafka, Redis, and the transactional outbox pattern.
-
-This project helps me understand how to design a larger application with multiple business domains and how frontend, backend, databases, and messaging systems work together.`,
+---
+Tip: Keep the initial pitch to 60–90 seconds (problem + high-level architecture + proudest highlight), then let the interviewer choose which area to drill into.`,
       },
       {
-        replaces: ['What is the Transactional Outbox Pattern?'],
-        questionVi: 'Tại sao trong dự án WorkPulse bạn lại dùng Transactional Outbox kết hợp Debezium CDC thay vì ghi DB xong rồi gọi `kafka.send()` luôn?',
-        answerVi: `* **Vấn đề Dual-Write:** Database và Kafka là hai hệ thống phân tán độc lập, không nằm chung một ACID transaction. Nếu bạn ghi giao dịch vào PostgreSQL thành công rồi mới gọi \`kafka.send()\`, sẽ có 2 kịch bản hỏng dữ liệu:
-  1. App crash sau khi commit DB nhưng trước khi gửi Kafka -> dữ liệu đã lưu nhưng sự kiện bị mất (bên nhận không biết có giao dịch).
-  2. Gửi Kafka trước rồi mới commit DB, nhưng DB bị rollback -> sự kiện "ma" được phát đi cho một giao dịch không hề tồn tại.
-* **Giải pháp Transactional Outbox:** Ghi dữ liệu nghiệp vụ và bản ghi sự kiện (vào bảng \`outbox_events\`) trong **cùng một PostgreSQL Transaction** — hoặc cả hai cùng thành công, hoặc cùng rollback.
-* **Vai trò của Debezium CDC:** Thay vì viết cronjob polling bảng \`outbox_events\` liên tục (gây tải DB và độ trễ cao), Debezium đọc trực tiếp **WAL (Write-Ahead Log)** của PostgreSQL và đẩy sự kiện sang Kafka gần như real-time, giảm áp lực query lên DB chính.`,
-        questionEn: 'Why did you use Transactional Outbox with Debezium CDC in WorkPulse instead of calling `kafka.send()` right after writing to the DB?',
-        answerEn: `* **The Dual-Write Problem:** The database and Kafka are independent distributed systems that do not share a single ACID transaction. Calling \`kafka.send()\` after writing to PostgreSQL introduces two failure modes:
-  1. The app crashes after committing to the DB but before publishing to Kafka -> data is persisted, but the event is lost (downstream consumers never learn about it).
-  2. Publishing to Kafka before committing to the DB, followed by a DB rollback -> a "phantom" event is emitted for a transaction that never existed.
-* **Transactional Outbox Solution:** Persist both the business record and the event record (in an \`outbox_events\` table) within the **same PostgreSQL transaction** — either both commit or both roll back.
-* **Role of Debezium CDC:** Instead of polling \`outbox_events\` with a cron job (which adds DB load and latency), Debezium tails PostgreSQL's **WAL (Write-Ahead Log)** directly and streams events to Kafka in near real-time without putting query pressure on the primary database.`,
+        questionVi: 'Tại sao 1 dự án lại dùng tới 4–5 datastore (PostgreSQL, Redis, Kafka, ClickHouse, MinIO)? Có bị over-engineering không?',
+        answerVi: `Mỗi công nghệ chỉ được thêm đúng phase khi có yêu cầu thật và đều có **ADR riêng** giải thích rõ vai trò — không hề nhét cho đẹp CV:
+
+* **PostgreSQL (Source of Truth / OLTP):** Lưu dữ liệu giao dịch cần ACID (nhân sự, chấm công, nghỉ phép, bảng lương, audit log, outbox).
+* **Redis (Hot State & Rate Limit — không phải nguồn sự thật):** Dùng cho 2 việc rõ ràng: fan-out realtime qua Pub/Sub (\`realtime:tenant:{tenant_id}\`) cho Command Center và đếm sliding-window rate limit. Nếu Redis sập, hệ thống không mất dữ liệu (board tự fallback sang REST snapshot ~60s; rate limiter fail-open).
+* **Kafka (Durable Event Backbone):** Tách rời (decouple) ghi nghiệp vụ với các consumer chậm hoặc cần replay (\`realtime\`, \`notifications\`, \`payroll\`, \`CDC\`).
+* **ClickHouse (OLAP / Analytics):** Tách các truy vấn tổng hợp nặng (tỷ lệ đi muộn, OT theo phòng ban/địa điểm qua nhiều tháng) ra khỏi PostgreSQL OLTP để báo cáo không làm chậm thao tác chấm công hằng ngày.
+* **MinIO (Private Object Storage):** Lưu file tài liệu nhân viên (hợp đồng, giấy tờ tối đa 20MB) qua presigned URL thay vì nhét blob \`bytea\` vào PostgreSQL hay proxy qua RAM của FastAPI.`,
+        questionEn: 'Why does one project use 4–5 datastores (PostgreSQL, Redis, Kafka, ClickHouse, MinIO)? Isn’t that over-engineering?',
+        answerEn: `Each datastore was introduced only in the specific phase where a real requirement demanded it, backed by its own **ADR**:
+
+* **PostgreSQL (Source of Truth / OLTP):** Stores transactional data requiring ACID guarantees (employees, attendance, leave, payroll, audit logs, outbox).
+* **Redis (Hot State & Rate Limiting — NOT a source of truth):** Serves two focused purposes: real-time Pub/Sub fan-out (\`realtime:tenant:{tenant_id}\`) for the Command Center and atomic sliding-window rate limiting. If Redis goes down, zero data is lost (the live board falls back to ~60s REST snapshots; the rate limiter fails open).
+* **Kafka (Durable Event Backbone):** Decouples business writes from slower or replayable consumers (\`realtime\`, \`notifications\`, \`payroll\`, \`CDC\`).
+* **ClickHouse (OLAP / Analytics):** Offloads heavy multi-month aggregations (lateness rates, overtime by department/location) from PostgreSQL OLTP so analytical reporting never slows down daily check-ins.
+* **MinIO (Private Object Storage):** Stores employee documents (contracts, ID files up to 20MB) via presigned URLs instead of stuffing \`bytea\` blobs into PostgreSQL or streaming files through FastAPI RAM.`,
       },
       {
-        question: 'What is Debezium?',
-        answer: `Debezium is a Change Data Capture platform.
+        questionVi: 'Luồng Employee Check-in đi xuyên suốt hệ thống WorkPulse như thế nào?',
+        answerVi: `1. Client (Next.js) gọi \`POST /api/v1/attendance/check-in\` kèm cookie \`wp_session\`.
+2. Middleware đi qua: **Telemetry** (\`trace_id\`) → **Rate Limiter** (tier \`mutation\`, Redis Lua) → \`IdentityDep\` resolve session từ DB.
+3. Router gọi \`AttendanceService\`: kiểm tra policy (\`policies.py\`), kiểm tra invariant (nhân viên chưa \`terminated\`, chưa có phiên chấm công đang mở), tính cờ \`late\` + \`minutes_late\` dựa trên shift + injected clock.
+4. Trong **cùng 1 PostgreSQL transaction**: ghi \`attendance_records\` + ghi \`audit_entries\` + ghi \`event_outbox\` (\`attendance.checked_in\`, và thêm \`attendance.late\` nếu đi muộn).
+5. \`workers/relay\` poll \`event_outbox\` (\`WHERE published_at IS NULL ORDER BY id\`) → publish lên Kafka topic \`workpulse.events\` (\`key = employee_id\`) → nhận ack rồi mới set \`published_at\`.
+6. Các consumer đọc song song:
+   * \`workers/realtime\` → đẩy \`PresenceFact\` qua Redis Pub/Sub → FastAPI WebSocket cập nhật trực tiếp Live Command Center của Manager (trong < 2 giây).
+   * \`workers/notifications\` → tạo inbox notification / gửi Resend/Slack.
+7. Đồng thời ở tầng DB, **Debezium CDC** bắt WAL của \`attendance_records\` → Kafka → \`workers/cdc_sink\` → ghi vào ClickHouse phục vụ Reports.`,
+        questionEn: 'How does the Employee Check-in flow work end-to-end across WorkPulse?',
+        answerEn: `1. The Next.js client calls \`POST /api/v1/attendance/check-in\` with the \`wp_session\` cookie.
+2. The request passes through middleware: **Telemetry** (\`trace_id\`) → **Rate Limiter** (\`mutation\` tier via Redis Lua) → \`IdentityDep\` resolving the session from PostgreSQL.
+3. The router invokes \`AttendanceService\`: enforces \`policies.py\`, checks invariants (employee is not \`terminated\`, no open check-in session exists), and computes \`late\` + \`minutes_late\` using the assigned shift and an injected clock.
+4. Inside **a single PostgreSQL transaction**, it writes \`attendance_records\` + \`audit_entries\` + \`event_outbox\` (\`attendance.checked_in\`, plus \`attendance.late\` if late).
+5. \`workers/relay\` polls \`event_outbox\` (\`WHERE published_at IS NULL ORDER BY id\`) → publishes to Kafka topic \`workpulse.events\` (\`key = employee_id\`) → sets \`published_at\` only after receiving broker acknowledgment.
+6. Downstream consumers process events in parallel:
+   * \`workers/realtime\` → pushes \`PresenceFact\` via Redis Pub/Sub → FastAPI WebSocket updates the Manager's Live Command Center (< 2 seconds).
+   * \`workers/notifications\` → creates inbox notifications / dispatches Resend or Slack alerts.
+7. In parallel at the DB layer, **Debezium CDC** captures PostgreSQL WAL changes on \`attendance_records\` → Kafka → \`workers/cdc_sink\` → writes into ClickHouse for Reports.`,
+      },
+      {
+        replaces: [
+          'What is the Transactional Outbox Pattern?',
+          'Tại sao trong dự án WorkPulse bạn lại dùng Transactional Outbox kết hợp Debezium CDC thay vì ghi DB xong rồi gọi `kafka.send()` luôn?',
+          'Why did you use Transactional Outbox with Debezium CDC in WorkPulse instead of calling `kafka.send()` right after writing to the DB?',
+        ],
+        upgradeVersion: '8',
+        questionVi: 'Chi tiết Transactional Outbox trong WorkPulse được thiết kế thế nào? Đảm bảo thứ tự và tránh duplicate ra sao? (ADR 0012)',
+        answerVi: `* **Tránh Dual-Write:** Database và Kafka là 2 hệ thống phân tán độc lập (gọi \`kafka.send()\` trực tiếp có thể gây mất event nếu crash sau khi commit DB, hoặc phát event "ma" nếu DB rollback). Trong WorkPulse, business row, \`audit_entries\` và \`event_outbox\` commit trong **cùng 1 PostgreSQL transaction**. Nếu Kafka đang down, request của user vẫn commit bình thường, backlog nằm ở PostgreSQL và \`workers/relay\` sẽ tự drain theo đúng thứ tự khi Kafka sống lại. *(Lưu ý: Debezium CDC được dùng riêng cho nhánh Analytics/ClickHouse ở Phase 5 theo ADR 0024).*
+* **Thứ tự (Ordering):**
+  * Bảng \`event_outbox\` dùng khóa chính **UUIDv7** (tăng dần theo thời gian) + partial index \`WHERE published_at IS NULL\`, nên \`ORDER BY id\` poll rất nhanh và giữ đúng thứ tự phát sinh (ví dụ \`attendance.checked_in\` luôn trước \`attendance.late\`).
+  * Kafka dùng 1 topic \`workpulse.events\`, message key = \`employee_id\` (fallback theo thứ tự \`run_id → candidate_id → job_id → interview_id\`) để mọi event của cùng 1 nhân viên/aggregate rơi vào đúng 1 partition.
+* **Delivery semantics & Duplicate:**
+  * \`relay\` publish **verbatim envelope** đã lưu (không tạo lại \`event_id\` hay \`occurred_at\`) và chỉ update \`published_at\` sau khi broker ack → đảm bảo **at-least-once**.
+  * Nếu \`relay\` crash đúng khoảng giữa *"broker đã ack"* và *"chưa kịp update \`published_at\`"*, lần chạy lại sẽ gửi lặp đúng \`event_id\` đó. Do đó mọi consumer bắt buộc **idempotent** (dedupe theo \`event_id\`).
+* **Trade-off chủ động nêu ra (ghi điểm Senior):** Vì v1 giữ strict ordering + retry không drop (chưa có DLQ), 1 row lỗi vĩnh viễn có thể gây **head-of-line blocking**, và hiện chạy 1 \`relay\` instance. Khi scale nhiều \`relay\` instance sẽ cần cơ chế claiming (như \`SELECT ... FOR UPDATE SKIP LOCKED\` theo partition key) và DLQ.`,
+        questionEn: 'How is the Transactional Outbox designed in WorkPulse? How do you guarantee ordering and handle duplicates? (ADR 0012)',
+        answerEn: `* **Avoiding Dual-Write:** PostgreSQL and Kafka are independent distributed systems (calling \`kafka.send()\` directly risks losing events if the app crashes after DB commit, or emitting phantom events if the DB rolls back). In WorkPulse, the business row, \`audit_entries\`, and \`event_outbox\` commit in **the same PostgreSQL transaction**. If Kafka is down, user requests still commit cleanly; the backlog stays in PostgreSQL and \`workers/relay\` drains it in order once Kafka recovers. *(Note: Debezium CDC is used separately for the Analytics/ClickHouse pipeline in Phase 5 per ADR 0024).*
+* **Ordering:**
+  * \`event_outbox\` uses a time-ordered **UUIDv7** primary key plus a partial index \`WHERE published_at IS NULL\`, so \`ORDER BY id\` polls quickly and preserves emission order (e.g., \`attendance.checked_in\` always precedes \`attendance.late\`).
+  * Kafka uses a single topic \`workpulse.events\` with message key = \`employee_id\` (falling back in order \`run_id → candidate_id → job_id → interview_id\`) so all events for the same employee/aggregate land in the same partition.
+* **Delivery Semantics & Duplicates:**
+  * \`relay\` publishes the **verbatim stored envelope** (never regenerating \`event_id\` or \`occurred_at\`) and only sets \`published_at\` after broker acknowledgment → **at-least-once delivery**.
+  * If \`relay\` crashes between broker ack and updating \`published_at\`, restarting re-publishes the exact same \`event_id\`. Every consumer is therefore strictly **idempotent** (deduplicating on \`event_id\`).
+* **Known Trade-offs (Senior signal):** Because v1 enforces strict ordering with non-dropping retries (no DLQ yet), one permanently broken row can cause **head-of-line blocking**, and \`relay\` currently runs as a single instance. Scaling to multiple relay instances requires partition-aware claiming (e.g., \`SELECT ... FOR UPDATE SKIP LOCKED\`) and a DLQ.`,
+      },
+      {
+        questionVi: 'Realtime Command Center (Redis + WebSocket) xử lý mất kết nối, auth và Redis down thế nào? (ADR 0011)',
+        answerVi: `* **Auth WebSocket:** Đọc cùng cookie \`wp_session\` lúc handshake. Nếu chưa đăng nhập hoặc không đủ quyền → **close-before-accept** (không gửi bất kỳ frame ứng dụng nào).
+* **Không lưu bảng cache trạng thái trên Redis:** Thay vì tạo "nguồn sự thật thứ 2" trên Redis dễ bị lệch, mỗi kết nối WS dựng \`PresenceState\` từ **PostgreSQL snapshot** lúc mới connect, sau đó chỉ áp các frame delta từ Redis Pub/Sub (\`realtime:tenant:{tenant_id}\`).
+* **Idempotent push & Recovery:** Mỗi frame gửi **full-row upsert** kèm counts mới → nhận lặp cũng không sai state. Khi rớt mạng reconnect hoặc Redis outage, client tự sync lại qua REST snapshot \`GET /api/v1/realtime/board\` (~60s/lần), nên Redis chết chỉ giảm tốc độ realtime chứ không làm hỏng dữ liệu.
+* **Tích hợp trên Frontend:** Frame WS cập nhật thẳng vào **TanStack Query cache** (\`queryClient.setQueryData\`) để không sinh thêm tầng cache song song.`,
+        questionEn: 'How does the Realtime Command Center (Redis + WebSocket) handle disconnections, authentication, and Redis outages? (ADR 0011)',
+        answerEn: `* **WebSocket Auth:** Reads the same \`wp_session\` cookie during the handshake. Unauthenticated or unauthorized connections are **closed before accept** without sending any application frames.
+* **No State Cache Table in Redis:** Instead of maintaining a second source of truth in Redis that can drift, each WS connection builds its initial \`PresenceState\` from a **PostgreSQL snapshot** on connect, then applies delta frames from Redis Pub/Sub (\`realtime:tenant:{tenant_id}\`).
+* **Idempotent Push & Recovery:** Every WS frame carries a **full-row upsert** plus updated aggregate counts, so duplicate frames never corrupt state. On network reconnect or Redis outage, the client resyncs via the REST snapshot \`GET /api/v1/realtime/board\` (~every 60s), meaning Redis downtime only degrades real-time speed without data corruption.
+* **Frontend Integration:** Incoming WS frames write directly into the **TanStack Query cache** (\`queryClient.setQueryData\`) so there is no parallel client cache layer.`,
+      },
+      {
+        replaces: ['What is Debezium?'],
+        upgradeVersion: '8',
+        questionVi: 'Tại sao Phase 5 chuyển Analytics từ `workers/reports` (đọc Kafka events) sang Debezium CDC → ClickHouse? Xử lý PII và backfill thế nào? (ADR 0024)',
+        answerVi: `Debezium là nền tảng **Change Data Capture (CDC)** đọc trực tiếp transaction log (**WAL**) của PostgreSQL để stream mọi thay đổi xuống các hệ thống phân tích mà không gây tải query lên OLTP DB.
 
-It monitors database changes using transaction logs and publishes those changes as events.
+* **Lý do chuyển sang Debezium CDC:** Trước đó phải viết logic fold tay trong code Python cho từng domain event. Chuyển sang **PostgreSQL WAL → Debezium → Kafka → \`workers/cdc_sink\` → ClickHouse** giúp projection bám sát trạng thái thật của DB; khi cần rebuild chỉ cần đặt cờ fence \`projection_state.ready = 0\`, truncate bảng ClickHouse và cho Debezium chạy \`snapshot.mode=initial\` + replay WAL, xong mới mở lại \`ready = 1\`.
+* **Chống duplicate trong ClickHouse:** Dùng engine \`ReplacingMergeTree\` với cột version là \`source.ts_ms\` (thời điểm commit từ PostgreSQL), không dùng giờ máy nhận (ingest clock), kết hợp đọc \`FINAL\` → replay/redelivery luôn ghi đè đúng bản mới nhất.
+* **Bài toán phân bổ phòng ban theo thời điểm (As-of attribution):** Nếu nhân viên chuyển phòng ban hoặc sửa lùi ngày chuyển (backdated transfer), thay vì phải quét và ghi lại hàng triệu dòng fact cũ, các bảng \`fact_*\` không đóng dấu cứng phòng ban mà lúc query dùng \`ASOF LEFT JOIN\` với \`dim_assignment\` theo \`effective_from <= fact_date\`.
+* **Chặn rò rỉ PII ngay tại biên giới CDC:** Cấu hình **column include list** chặt trên Debezium (chỉ capture 6 bảng với ID, trạng thái, ngày giờ — loại bỏ hoàn toàn tên, email, SĐT, lương, lý do nghỉ phép). Có unit test (\`test_cdc_config.py\`) kiểm chứng bắt buộc từ chối mọi cột PII.`,
+        questionEn: 'Why did Phase 5 move Analytics from `workers/reports` (consuming Kafka domain events) to Debezium CDC → ClickHouse? How do you handle PII and backfills? (ADR 0024)',
+        answerEn: `Debezium is a **Change Data Capture (CDC)** platform that reads PostgreSQL's **WAL (Write-Ahead Log)** directly to stream database changes to downstream analytical systems without adding query load to the OLTP database.
 
-For example, when attendance data changes in PostgreSQL, Debezium can capture that change and send it to an analytics pipeline.
-
-This helps synchronize data between transactional systems and analytical systems.`,
+* **Why switch to Debezium CDC:** Previously, Python code had to manually fold individual domain events. Moving to **PostgreSQL WAL → Debezium → Kafka → \`workers/cdc_sink\` → ClickHouse** keeps analytical projections tightly aligned with the true DB state. When a full rebuild is needed, we simply set the fence flag \`projection_state.ready = 0\`, truncate ClickHouse tables, run Debezium with \`snapshot.mode=initial\` + WAL replay, and flip \`ready = 1\` once caught up.
+* **Deduplication in ClickHouse:** Uses \`ReplacingMergeTree\` versioned by \`source.ts_ms\` (PostgreSQL commit timestamp, never ingest clock) queried with \`FINAL\`, ensuring replays or redeliveries always resolve to the latest version.
+* **As-of Department Attribution:** When an employee transfers departments (even with a backdated effective date), instead of rewriting millions of historical fact rows, \`fact_*\` tables omit hardcoded department IDs and use \`ASOF LEFT JOIN\` against \`dim_assignment\` on \`effective_from <= fact_date\` at query time.
+* **Blocking PII at the CDC Boundary:** Debezium is configured with a strict **column include list** (capturing only 6 tables with IDs, statuses, and timestamps — excluding names, emails, phones, salaries, and leave reasons), enforced by unit test \`test_cdc_config.py\`.`,
+      },
+      {
+        questionVi: 'Tại sao chọn DB-backed opaque session cookie (`wp_session`) thay vì JWT? (ADR 0010)',
+        answerVi: `* **Revoke tức thì:** Với ứng dụng HR/Payroll, khi nhân viên bị cho nghỉ việc, đổi mật khẩu, bị đổi role hoặc logout, quyền truy cập phải mất hiệu lực ngay lập tức (xóa dòng session trong DB), không thể chờ JWT hết hạn hay phải dựng thêm denylist phức tạp.
+* **Cơ chế bảo mật cụ thể:**
+  * Token là **32 random bytes** (\`secrets.token_urlsafe\`); cookie giữ raw token, còn DB (\`sessions.token_hash\`) chỉ lưu **SHA-256 hash** (lộ DB cũng không chiếm được session).
+  * Cookie cấu hình \`HttpOnly\`, \`SameSite=Lax\`, \`Secure\` (ngoài local dev), TTL 7 ngày.
+  * Mật khẩu hash bằng **argon2id**, chạy off the event loop (trong threadpool) để phép tính CPU-heavy này không làm đơ event loop của FastAPI.
+  * Email là unique toàn hệ thống → đăng nhập tự resolve \`tenant_id\` từ account trong DB, không bao giờ tin \`tenant_id\` từ header hay body client gửi lên.`,
+        questionEn: 'Why did you choose a DB-backed opaque session cookie (`wp_session`) instead of JWT? (ADR 0010)',
+        answerEn: `* **Instant Revocation:** In an HR/Payroll system, when an employee is terminated, changes their password, has their role modified, or logs out, access must terminate immediately (delete the session row in DB) rather than waiting for JWT expiry or maintaining a complex denylist.
+* **Security Details:**
+  * Tokens are **32 random bytes** (\`secrets.token_urlsafe\`); the cookie stores the raw token while PostgreSQL (\`sessions.token_hash\`) stores only its **SHA-256 hash** (so a DB dump cannot hijack active sessions).
+  * Cookie flags: \`HttpOnly\`, \`SameSite=Lax\`, \`Secure\` (outside local dev), with a 7-day TTL.
+  * Passwords are hashed with **argon2id** off the event loop (in a threadpool) so CPU-heavy hashing never blocks FastAPI's event loop.
+  * Emails are globally unique → login resolves \`tenant_id\` directly from the DB account, never trusting a client-supplied \`tenant_id\` header or body field.`,
+      },
+      {
+        questionVi: 'Bạn đảm bảo Multi-Tenancy và phân quyền (RBAC) không bị rò rỉ dữ liệu thế nào?',
+        answerVi: `* **Fail-closed từ tầng kiến trúc:**
+  * \`tenant_id\` có mặt trên mọi bảng, mọi row, mọi event và mọi audit entry ngay từ migration đầu tiên.
+  * Mọi query đọc/ghi đều bắt buộc lọc \`WHERE tenant_id = :tenant_id\` ở **tầng repository** (không để ở router).
+  * Cross-tenant read luôn trả **\`404 Not Found\`** thay vì \`403 Forbidden\` để attacker không dò được ID có tồn tại ở tenant khác hay không (**anti-enumeration**).
+* **Authorization tập trung:** Toàn bộ rule kiểm tra vai trò (\`Employee\`, \`Manager\`, \`HR\`, \`Finance\`, \`Admin\`, \`Super Admin\` với scope \`own\` / \`team\` / \`tenant\`) nằm trong \`domains/<name>/policies.py\`. UI chỉ ẩn/hiện cho đẹp, API mới là nơi enforce thật.
+* **Audit & PII:** Mọi mutation nhạy cảm ghi vào bảng \`audit_entries\` (**append-only**, không có update/delete). Trường PII không bao giờ ghi giá trị thật vào log, error, event payload hay audit changes (chỉ ghi tên trường đã thay đổi). Riêng thao tác UI state như đánh dấu "đã đọc notification" (\`read_at\`) được phân định rõ là không nhạy cảm nên không tạo audit/event rác.
+* **Chứng minh bằng test:** Mọi domain bắt buộc có **tenant-isolation test** (tenant A tạo → tenant B đọc/sửa nhận 404) và **denied-role test**.`,
+        questionEn: 'How do you ensure Multi-Tenancy and RBAC never leak data across tenants?',
+        answerEn: `* **Fail-Closed by Architecture:**
+  * \`tenant_id\` is present on every table, row, event, and audit entry from the very first migration.
+  * All reads and writes enforce \`WHERE tenant_id = :tenant_id\` inside the **repository layer** (never left to routers).
+  * Cross-tenant reads always return **\`404 Not Found\`** instead of \`403 Forbidden\` to prevent resource ID enumeration (**anti-enumeration**).
+* **Centralized Authorization:** All role and scope checks (\`Employee\`, \`Manager\`, \`HR\`, \`Finance\`, \`Admin\`, \`Super Admin\` across \`own\` / \`team\` / \`tenant\` scopes) live in \`domains/<name>/policies.py\`. UI hiding is purely cosmetic; the API is the real enforcement boundary.
+* **Audit & PII Hygiene:** Sensitive mutations write to an **append-only** \`audit_entries\` table (no updates/deletes). PII values are never written to logs, errors, event payloads, or audit diffs (only changed field names are recorded). Benign UI state like marking a notification read (\`read_at\`) is explicitly exempt from generating noisy audit/domain events.
+* **Verified by Tests:** Every domain requires **tenant-isolation tests** (tenant A creates → tenant B read/write gets 404) and **denied-role tests**.`,
+      },
+      {
+        questionVi: 'Luồng upload tài liệu nhân viên với MinIO hoạt động ra sao? Tại sao dùng Presigned POST 2 bước thay vì upload qua FastAPI hoặc Presigned PUT? (ADR 0022)',
+        answerVi: `* **Không proxy qua API:** File tối đa 20MB nếu đi qua FastAPI sẽ tốn RAM/bandwidth và gây backpressure. Thay vào đó browser upload thẳng lên **private MinIO bucket**.
+* **Tại sao chọn Presigned POST thay vì Presigned PUT:** Presigned POST cho phép ký sẵn **policy conditions** bắt buộc đúng key, đúng \`Content-Type\` allowlist (\`pdf\`/\`png\`/\`jpeg\`), đúng \`content-length-range\` (1B–20MB) và metadata (\`x-amz-meta-claimed-size\`, \`x-amz-meta-filename\`), nên client không thể gian lận đẩy file sai loại hoặc quá dung lượng.
+* **Quy trình 2 bước stateless** (không để lại bản ghi rác nếu user hủy giữa chừng):
+  1. **Intent:** API check quyền + size/MIME → ký Presigned POST vào key tạm \`staging/{tenant_id}/{upload_id}\` (TTL ≤ 10 phút). Chưa tạo row DB.
+  2. **Confirm:** Browser upload xong gọi Confirm → API \`HEAD\` kiểm tra lại file thật trên MinIO → server-side copy sang \`documents/{tenant_id}/{employee_id}/{document_id}\` → xóa file staging → mở 1 transaction ghi metadata + audit + event \`document.uploaded\`.
+* **Download:** Tạo Presigned GET mới mỗi lần click (TTL ≤ 5 phút), không cache URL trên server và không log URL.
+* **Chi tiết kỹ thuật Python async:** Dùng \`boto3\` (blocking) nhưng bọc qua \`anyio.to_thread.run_sync\` và đặt timeout cứng (\`connect=3s\`, \`read=5s\`) để không block event loop của FastAPI.`,
+        questionEn: 'How does the MinIO employee document upload flow work? Why use a 2-step Presigned POST instead of proxying through FastAPI or using Presigned PUT? (ADR 0022)',
+        answerEn: `* **No API Proxying:** Uploading files up to 20MB through FastAPI would waste RAM/bandwidth and create backpressure. Instead, the browser uploads directly to a **private MinIO bucket**.
+* **Why Presigned POST over Presigned PUT:** Presigned POST supports signed **policy conditions** enforcing exact object key, \`Content-Type\` allowlist (\`pdf\`/\`png\`/\`jpeg\`), \`content-length-range\` (1B–20MB), and metadata (\`x-amz-meta-claimed-size\`, \`x-amz-meta-filename\`), preventing clients from bypassing type or size limits.
+* **Stateless 2-Step Flow** (leaves zero orphan DB rows if a user abandons the upload):
+  1. **Intent:** API validates permissions + size/MIME → signs a Presigned POST for \`staging/{tenant_id}/{upload_id}\` (TTL ≤ 10 min). No DB row created yet.
+  2. **Confirm:** After browser upload succeeds, client calls Confirm → API runs \`HEAD\` on MinIO to verify the actual object → server-side copies to \`documents/{tenant_id}/{employee_id}/{document_id}\` → deletes staging object → commits metadata + audit + \`document.uploaded\` event in one DB transaction.
+* **Download:** Generates a fresh Presigned GET per click (TTL ≤ 5 min), never caching or logging the URL.
+* **Python Async Detail:** Blocking \`boto3\` calls are wrapped in \`anyio.to_thread.run_sync\` with strict timeouts (\`connect=3s\`, \`read=5s\`) so FastAPI's event loop is never blocked.`,
+      },
+      {
+        questionVi: 'Kể về một bug khó hoặc bài học thực tế khi chạy Load Test k6 (25 check-ins/s, p95 < 300ms, 0% lỗi) ở WorkPulse? (ADR 0025 §9)',
+        answerVi: `* **Hiện tượng:** Khi chạy **k6** ở tải **25 check-ins/s**, mỗi user thực hiện liên tiếp \`check-in\` (nhận \`201 Created\`) → \`check-out\` ngay sau đó, hệ thống thỉnh thoảng trả về **\`404\` giả** dù request check-in trước đó vừa báo thành công!
+* **Nguyên nhân gốc rễ:** Mặc định trong FastAPI, dependency dùng \`yield\` (cụ thể là \`get_session\` commit DB sau \`yield\`) thoát ở **request scope** có thể chạy *sau* khi HTTP response đã gửi xong tới client. Khi k6 gửi request check-out ngay mili-giây kế tiếp, transaction của check-in chưa kịp commit xong vào PostgreSQL!
+* **Cách fix:** Chuyển \`SessionDep\` sang \`scope="function"\` (\`fastapi>=0.121.1\`) để commit/rollback hoàn tất **trước** khi gửi HTTP response. Nhờ vậy *"2xx nghĩa là đã commit bền vững vào DB"*, đồng thời \`p95 latency\` đo bởi k6 phản ánh trung thực cả thời gian commit DB.`,
+        questionEn: 'Tell me about a tough bug or real lesson learned while running k6 load tests (25 check-ins/s, p95 < 300ms, 0% errors) on WorkPulse. (ADR 0025 §9)',
+        answerEn: `* **Symptom:** Under **k6** load at **25 check-ins/s**, where each virtual user ran \`check-in\` (receiving \`201 Created\`) immediately followed by \`check-out\`, the system intermittently returned **spurious \`404\` errors** even though the check-in had just succeeded!
+* **Root Cause:** By default in FastAPI, \`yield\` dependencies (specifically \`get_session\`, which commits the DB transaction after \`yield\`) tear down in the **request scope**, which can execute *after* the HTTP response has already been flushed to the client. When k6 fired \`check-out\` a millisecond later, the check-in transaction had not finished committing in PostgreSQL yet.
+* **Fix:** Switched \`SessionDep\` to \`scope="function"\` (\`fastapi>=0.121.1\`) so commit/rollback completes **before** the HTTP response is sent. This guarantees *"2xx means durably committed to DB"* and makes k6's \`p95 latency\` honestly include DB commit time.`,
       },
       {
         question: 'What does p95 latency below 300 milliseconds mean?',
@@ -1884,15 +2196,163 @@ It is useful because average latency alone may hide slow requests.
 
 When reporting performance, we should also mention the testing environment, workload, request volume, and measurement method.`,
       },
+      {
+        questionVi: 'Rate Limiter và Circuit Breaker trong WorkPulse được thiết kế thế nào? (ADR 0025)',
+        answerVi: `* **Rate Limiter (\`RateLimitMiddleware\`):**
+  * Đặt ở **1 middleware duy nhất** chạy trước router để mọi route mới tự động được bảo vệ, không sợ quên gắn dependency.
+  * **2 tier:** \`auth\` (login/đổi password: 30 req/60s theo IP — chỉ tin \`X-Forwarded-For\` nếu peer nằm trong \`RATE_LIMIT_TRUSTED_PROXIES\` để chống giả mạo IP) và \`mutation\` (mọi \`POST/PUT/PATCH/DELETE\`: 120 req/60s theo session user ID).
+  * Dùng **1 Redis Lua script atomic** thực hiện exact sliding window (\`ZREMRANGEBYSCORE → ZCARD → ZADD/PEXPIRE\`) để tránh race condition và tránh lỗi burst gấp đôi ở ranh giới cửa sổ như fixed-window. Trả về \`429\` + \`Retry-After\` chính xác trước khi phát sinh side-effect; **fail-open** nếu Redis lỗi.
+* **Circuit Breaker (\`app/shared/circuit_breaker.py\`):**
+  * State machine tự viết gọn nhẹ (không kéo thêm thư viện ngoài, inject được clock để test nhanh không cần sleep): **5 lỗi liên tiếp → Open 30s** (fail-fast ngay, trả \`503 dependency_unavailable\`) → **Half-Open** cho đúng 1 request thử nghiệm.
+  * Chỉ bọc các outbound dependency không làm chết toàn bộ app: **Kafka relay, MinIO, Resend/Slack**. Cố tình không bọc PostgreSQL/Redis/ClickHouse vì nếu nguồn dữ liệu cốt lõi chết thì cả monolith cũng không phục vụ được.`,
+        questionEn: 'How are the Rate Limiter and Circuit Breaker designed in WorkPulse? (ADR 0025)',
+        answerEn: `* **Rate Limiter (\`RateLimitMiddleware\`):**
+  * Implemented as a **single middleware** running before routing so every new endpoint is automatically protected without relying on per-route dependencies.
+  * **2 tiers:** \`auth\` (login/password change: 30 req/60s by IP — only trusts \`X-Forwarded-For\` when the peer IP is in \`RATE_LIMIT_TRUSTED_PROXIES\` to prevent IP spoofing) and \`mutation\` (all \`POST/PUT/PATCH/DELETE\`: 120 req/60s by session user ID).
+  * Uses a **single atomic Redis Lua script** for an exact sliding window (\`ZREMRANGEBYSCORE → ZCARD → ZADD/PEXPIRE\`), avoiding race conditions and fixed-window boundary double-bursts. Returns \`429\` + accurate \`Retry-After\` before any side effects occur; **fails open** if Redis errors.
+* **Circuit Breaker (\`app/shared/circuit_breaker.py\`):**
+  * Lightweight custom state machine (no extra third-party library, clock-injectable for instant tests without \`sleep\`): **5 consecutive failures → Open for 30s** (fail-fast \`503 dependency_unavailable\`) → **Half-Open** allowing 1 probe request.
+  * Wraps only non-core outbound dependencies (**Kafka relay, MinIO, Resend/Slack**). Intentionally does not wrap PostgreSQL/Redis/ClickHouse because if core data stores are down, the monolith cannot serve anyway.`,
+      },
+      {
+        questionVi: 'Observability (OpenTelemetry + Prometheus + Grafana) bạn thiết kế thế nào để tránh nổ memory (high cardinality) và tránh lộ PII? (ADR 0023)',
+        answerVi: `* **Tách khỏi domain:** Domain không bao giờ import OpenTelemetry/Prometheus. Toàn bộ instrumentation nằm ở \`TelemetryMiddleware\` và wrapper \`worker_unit()\` cho các worker.
+* **Tương quan log (Log correlation):** Middleware nhận/tạo W3C \`traceparent\`, gắn \`trace_id\`/\`span_id\` vào \`structlog contextvars\` cùng \`request_id\` và trả header \`X-Trace-Id\` (kể cả khi gặp unhandled 500) để tra log nhanh mà chưa cần dựng Jaeger/Tempo.
+* **Chống high-cardinality trên Prometheus:** Label bắt buộc giới hạn hữu hạn — chỉ dùng **FastAPI route template** (\`/api/v1/employees/{employee_id}\`, tuyệt đối không dùng raw URL có UUID), \`method\`, \`status_code\`, \`worker\`, \`event_type\` đã sanitize. **Cấm tuyệt đối** đưa \`tenant_id\`, \`user_id\`, \`employee_id\`, \`request_id\` làm label Prometheus (có test tự động chặn vi phạm).`,
+        questionEn: 'How did you design Observability (OpenTelemetry + Prometheus + Grafana) to prevent memory explosions (high cardinality) and PII leaks? (ADR 0023)',
+        answerEn: `* **Decoupled from Domain:** Domain modules never import OpenTelemetry or Prometheus. All instrumentation lives in \`TelemetryMiddleware\` and the \`worker_unit()\` wrapper for background workers.
+* **Log Correlation:** The middleware extracts or generates a W3C \`traceparent\`, binds \`trace_id\`/\`span_id\` into \`structlog contextvars\` alongside \`request_id\`, and returns an \`X-Trace-Id\` response header (even on unhandled 500s) for fast log debugging without requiring Jaeger/Tempo upfront.
+* **High-Cardinality & PII Guardrails on Prometheus:** Labels are strictly bounded — using only **FastAPI route templates** (\`/api/v1/employees/{employee_id}\`, never raw URLs with UUIDs), \`method\`, \`status_code\`, \`worker\`, and sanitized \`event_type\`. Putting \`tenant_id\`, \`user_id\`, \`employee_id\`, or \`request_id\` in Prometheus labels is strictly forbidden and enforced by automated tests.`,
+      },
+      {
+        questionVi: 'Làm sao giữ cho Frontend (Next.js/TypeScript) và Backend (FastAPI/Python) không bao giờ lệch API contract? (ADR 0005)',
+        answerVi: `* **Single Source of Truth:** Backend FastAPI là nguồn định nghĩa OpenAPI contract (\`contracts/openapi/openapi.json\`).
+* **Codegen tự động:** Chạy \`make gen-api\` sẽ dump OpenAPI và chạy **Orval** sinh ra typed client + **TanStack Query v5 hooks** trong package dùng chung \`packages/api-client\` (pnpm workspace), chạy qua 1 fetch mutator duy nhất (không viết \`fetch\` lẻ tẻ ở component).
+* **CI Drift Gate:** Trong CI có contract test \`test_openapi_drift.py\`: nếu ai sửa API backend mà quên chạy \`make gen-api\`, gate sẽ **fail ngay** → frontend và backend không thể drift.
+* **Phân tách state rõ ràng:** TanStack Query cho toàn bộ server state; **Zustand** chỉ giữ UI state (modal, filter); **React Hook Form + Zod** cho form validation; \`app/\` chỉ chứa route còn business logic nằm trong \`features/<name>/\`.`,
+        questionEn: 'How do you guarantee the Frontend (Next.js/TypeScript) and Backend (FastAPI/Python) never drift out of sync on the API contract? (ADR 0005)',
+        answerEn: `* **Single Source of Truth:** The FastAPI backend owns the OpenAPI contract (\`contracts/openapi/openapi.json\`).
+* **Automated Codegen:** Running \`make gen-api\` dumps the OpenAPI spec and invokes **Orval** to generate a typed client + **TanStack Query v5 hooks** inside the shared workspace package \`packages/api-client\` (pnpm workspace), routed through one centralized fetch mutator (no ad-hoc \`fetch\` calls in components).
+* **CI Drift Gate:** The CI suite runs \`test_openapi_drift.py\` — if anyone changes a backend endpoint/schema without regenerating \`make gen-api\`, the gate fails immediately so FE and BE cannot drift.
+* **Clean State Separation:** TanStack Query owns all server state; **Zustand** holds UI-only state (modals, filters); **React Hook Form + Zod** handles form validation; \`app/\` holds routes while feature logic lives in \`features/<name>/\`.`,
+      },
+      {
+        questionVi: 'Kiến trúc Docker, Kubernetes (kind) và CI/CD của WorkPulse hoạt động thế nào? Rollback khi lỗi migration xử lý sao? (ADR 0026)',
+        answerVi: `* **Container Images:** Đúng **2 container images** (non-root, base image tag cố định): \`workpulse-api\` (dùng chung cho API và 5 workers bằng command override để đồng bộ version trong modular monolith) và \`workpulse-web\` (Next.js \`output: "standalone"\`).
+* **Config an toàn khi deploy:** Bật \`WORKPULSE_STRICT_CONFIG=1\` trong container — thiếu bất kỳ env/Secret bắt buộc nào thì **crash ngay lúc boot** và in ra tên key (tuyệt đối không in giá trị secret).
+* **Migration gate & Rollback:** Alembic chạy dưới dạng **Kubernetes Job** một lần *trước khi* apply app Deployment. Nếu migration fail khi upgrade, app mới không được rollout, bản cũ vẫn chạy bình thường. Quy tắc migration là **append-only & backward-compatible**, nên rollback chỉ cần **rollback image**, không chạy schema downgrade (dễ mất dữ liệu).
+* **Liveness vs Readiness:** \`/healthz\` chỉ kiểm tra process sống (không đụng DB); \`/readyz\` chạy \`SELECT 1\` với timeout 2s.
+* **CI/CD (GitHub Actions):** Mọi PR và push lên \`main\` bắt buộc xanh cả 4 gate (\`check-api\`, \`check-web\`, \`check-e2e\`, \`check-load\`) thì mới build & push image lên GHCR tagged \`sha-<short>\`.`,
+        questionEn: 'How do WorkPulse’s Docker, Kubernetes (kind), and CI/CD pipelines work? How do you handle rollbacks if a migration fails? (ADR 0026)',
+        answerEn: `* **Container Images:** Exactly **2 non-root images** with pinned base tags: \`workpulse-api\` (shared by the API and all 5 workers via command overrides so monolith versions stay synchronized) and \`workpulse-web\` (Next.js \`output: "standalone"\`).
+* **Fail-Fast Config:** Containers run with \`WORKPULSE_STRICT_CONFIG=1\` — if any required env var or Secret is missing, startup crashes immediately and logs only the key name (never the secret value).
+* **Migration Gate & Rollback:** Alembic runs as a one-shot **Kubernetes Job** *before* the app Deployment rolls out. If a migration fails during an upgrade, the new app never rolls out and the previous version stays live. Migrations follow **append-only, backward-compatible** rules, so rolling back an app release only requires rolling back the image — never running destructive schema downgrades.
+* **Liveness vs Readiness:** \`/healthz\` checks only process liveness (never touches DB); \`/readyz\` executes \`SELECT 1\` with a 2s timeout.
+* **CI/CD (GitHub Actions):** Every PR and push to \`main\` must pass all 4 gates (\`check-api\`, \`check-web\`, \`check-e2e\`, \`check-load\`) before building and pushing \`sha-<short>\` images to GHCR.`,
+      },
+      {
+        questionVi: 'Trong CV bạn ghi dùng "spec-driven multi-agent workflow, AGENTS.md, ADRs, CodeGraph, automated verification". Cụ thể bạn kiểm soát chất lượng code AI thế nào để không thành "AI rác"?',
+        answerVi: `Mình áp dụng **4 lớp kiểm soát** cụ thể ngay trong repo WorkPulse:
+
+1. **Context & Spec trước khi viết code:** Quy trình bắt buộc \`Spec (.ai/features/) → Plan → Build → Verify → Record\`. Không cho AI tự đoán product scope — mục *Decisions needed* chưa chốt thì dừng hỏi. \`AGENTS.md\` + **26 ADRs** ghim chặt các quy tắc kiến trúc (domain không import infra, quyền ở \`policies.py\`, mọi query lọc \`tenant_id\`, không log PII).
+2. **AST-based CodeGraph:** Dùng **CodeGraph** để tra chính xác symbol, call path và blast radius trước khi sửa, tránh việc AI đoán mò tên hàm hoặc bỏ sót chỗ gọi liên quan.
+3. **Guardrails tự động bằng Hooks & Quality Gates:**
+   * \`.agents/hooks.json\` cài sẵn \`PreToolUse\` guard, \`PostToolUse\` auto-lint và \`Stop\` verification gate.
+   * Mọi thay đổi phải vượt qua \`make check\`: **Ruff + Pyright + Pytest** (unit/integration/contract), **TypeScript strict + ESLint + Vitest**, **Playwright E2E**, và **k6 load gate**.
+   * Nguyên tắc kiểm thử: **inject clock** (không dùng \`datetime.now()\` trong assertion để chống flaky test), dữ liệu seed **deterministic**.
+4. **Human review & Tư duy phản biện (Verifier):** Mình luôn đọc diff như review PR của đồng đội — đặc biệt săn các "tật xấu" của AI: tự thêm \`@ts-ignore\` / \`# type: ignore\`, sửa hoặc skip test để ép xanh, viết thiếu \`tenant_id\`, tạo N+1 query, hoặc over-engineer thêm abstraction chưa cần.`,
+        questionEn: 'Your CV mentions a "spec-driven multi-agent workflow, AGENTS.md, ADRs, CodeGraph, automated verification." How do you control AI-generated code quality so it doesn’t turn into "AI slop"?',
+        answerEn: `I enforce **4 concrete layers of control** directly in the WorkPulse repository:
+
+1. **Context & Spec Before Coding:** Mandatory \`Spec (.ai/features/) → Plan → Build → Verify → Record\` workflow. AI never guesses product scope — unresolved *Decisions needed* stop for clarification. \`AGENTS.md\` + **26 ADRs** lock architectural invariants (domains never import infra, auth rules live in \`policies.py\`, every query filters \`tenant_id\`, no PII in logs).
+2. **AST-Based CodeGraph:** Uses **CodeGraph** to inspect exact symbols, call paths, and blast radius before editing, preventing AI from hallucinating function names or missing callers.
+3. **Automated Guardrails via Hooks & Quality Gates:**
+   * \`.agents/hooks.json\` enforces \`PreToolUse\` guards, \`PostToolUse\` auto-lint, and a \`Stop\` verification gate.
+   * Every change must pass \`make check\`: **Ruff + Pyright + Pytest** (unit/integration/contract), **TypeScript strict + ESLint + Vitest**, **Playwright E2E**, and the **k6 load gate**.
+   * Testing discipline: **injected clocks** (no \`datetime.now()\` in assertions to avoid flakiness) and **deterministic seed data**.
+4. **Human Diff Review (Verifier Mindset):** I review every AI diff like a teammate's PR — hunting specifically for common AI failure modes: sneaky \`@ts-ignore\` / \`# type: ignore\`, weakened/skipped tests to force green CI, missing \`tenant_id\` filters, N+1 queries, or premature abstractions.`,
+      },
+      {
+        questionVi: 'Nếu công ty hoặc dự án khách hàng cho bạn tiếp quản WorkPulse để phục vụ 10x–50x traffic trên production thật, bạn sẽ nâng cấp những điểm nào đầu tiên?',
+        answerVi: `* **Bỏ giới hạn single-replica (ADR 0026):** Hiện tại Circuit Breaker nằm trong memory từng process và Outbox Relay chạy 1 instance nên app đang khóa 1 replica. Muốn scale ngang nhiều pod API/worker cần chuyển state Circuit Breaker sang Redis (hoặc chấp nhận chiến lược per-pod) và nâng cấp Relay hỗ trợ **multi-instance claiming** + **DLQ** cho poisoned messages.
+* **Scale Realtime WebSocket:** Hiện mỗi kết nối WS mở 1 Redis subscriber riêng trên channel tenant; khi số manager xem board tăng lên hàng nghìn sẽ gộp thành **refcounted in-process hub** (1 Redis subscription/tenant/pod) và cân nhắc thêm read-through cache ngắn hạn cho snapshot nếu tải PostgreSQL tăng.
+* **Kafka & HA Infra:** Tăng số partition cho \`workpulse.events\` (giữ nguyên key \`employee_id\`), bật **replication factor ≥ 3**, dùng managed PostgreSQL/Redis/Kafka/S3 thay vì single-node trong \`kind\`, thêm external secret manager & rotation, và bật OTLP trace backend (**Tempo/Jaeger**) + propagate \`traceparent\` qua outbox/Kafka headers để trace end-to-end xuyên async worker.`,
+        questionEn: 'If a company asked you to take WorkPulse to real production at 10x–50x traffic, what would you upgrade first?',
+        answerEn: `* **Lift Single-Replica Constraints (ADR 0026):** Today the Circuit Breaker lives in process memory and the Outbox Relay runs as 1 instance, pinning pods to 1 replica. Scaling horizontally requires moving Circuit Breaker state to Redis (or adopting an explicit per-pod strategy) and upgrading the Relay with **multi-instance claiming** plus a **DLQ** for poisoned messages.
+* **Scale Realtime WebSockets:** Currently each WS connection opens its own Redis subscriber on the tenant channel; when thousands of managers watch live boards, I would consolidate into a **refcounted in-process hub** (1 Redis subscription per tenant per pod) and consider a short-TTL read-through cache for snapshots if PostgreSQL load rises.
+* **Kafka & HA Infrastructure:** Increase partitions on \`workpulse.events\` (keeping \`employee_id\` as the key), enforce **replication factor ≥ 3**, replace single-node \`kind\` datastores with managed PostgreSQL/Redis/Kafka/S3, add an external secret manager with rotation, and enable an OTLP trace backend (**Tempo/Jaeger**) with \`traceparent\` propagation through outbox/Kafka headers for end-to-end async tracing.`,
+      },
+    ],
+  },
+  {
+    name: 'Full-Stack Troubleshooting',
+    category: 'Backend',
+    notes:
+      'Trọng tâm của NTT DATA VDS: khả năng điều tra và sửa lỗi xuyên suốt các tầng (Frontend → Network → API → Worker → Database) theo quy trình top-down có hệ thống, không đoán mò.',
+    questions: [
+      {
+        questionVi: 'Tình huống 1: User báo một trang danh sách (table + filter) load mất 5 giây. Bạn điều tra và xử lý từ đâu?',
+        answerVi: `Điều tra **top-down qua 4 bước**, đo đạc trước khi sửa:
+
+1. **Bước 1 (Frontend / Network):** Mở DevTools **Network** tab để xác định 5 giây đang mất ở đâu: tải JS bundle nặng, render chậm (kiểm tra bằng **React Profiler**), bị request waterfall tuần tự, hay **TTFB** của 1 API cụ thể chiếm 4.5s?
+2. **Bước 2 (API / App layer):** Xem trace/timing log của API đó (OpenTelemetry / timing middleware): độ trễ nằm ở auth, serialize Pydantic, gọi external service, hay DB query?
+3. **Bước 3 (Database):** Bật SQL echo / \`pg_stat_statements\` xem có lỗi **N+1 query** không; chạy \`EXPLAIN (ANALYZE, BUFFERS)\` kiểm tra xem có đang \`Seq Scan\` hoặc chờ lock không; kiểm tra \`COUNT(*)\` tổng bản ghi có bị nặng không.
+4. **Bước 4 (Fix & Verify):** Tối ưu đúng nút thắt (thêm composite index phù hợp, bỏ N+1 bằng \`selectinload\`/projection, chuyển sang cursor pagination hoặc caching/nén response) rồi đo lại **p95 latency** trước và sau.`,
+        questionEn: 'Scenario 1: Users report a list page (table + filters) takes 5 seconds to load. How do you investigate and fix it?',
+        answerEn: `Investigate **top-down across 4 layers**, measuring before changing code:
+
+1. **Step 1 (Frontend / Network):** Open DevTools **Network** tab to isolate where the 5s goes: large JS bundle download, slow client rendering (**React Profiler**), sequential request waterfalls, or a single slow API **TTFB** (~4.5s)?
+2. **Step 2 (API / App Layer):** Inspect request traces/timing logs (OpenTelemetry / timing middleware) to see if time is spent in auth, Pydantic serialization, external calls, or DB queries.
+3. **Step 3 (Database):** Check SQL logs / \`pg_stat_statements\` for **N+1 queries**; run \`EXPLAIN (ANALYZE, BUFFERS)\` to spot \`Seq Scan\` or lock contention; check if an expensive \`COUNT(*)\` is slowing pagination.
+4. **Step 4 (Fix & Verify):** Fix the actual bottleneck (add the right composite index, eliminate N+1 with \`selectinload\`/projections, switch to cursor pagination or caching, compress responses) and verify **p95 latency** before and after.`,
+      },
+      {
+        questionVi: 'Tình huống 2: User bấm nút "Submit" bị gửi 2 request tạo ra 2 bản ghi trùng nhau. Bạn xử lý ở cả Frontend lẫn Backend thế nào?',
+        answerVi: `* **Phía Frontend (cải thiện UX & chặn bấm nhầm):**
+  * Disable nút submit ngay khi mutation đang chạy (\`isPending\` trong TanStack Query hoặc loading state của form).
+  * Gắn một mã \`Idempotency-Key\` (UUID) duy nhất cho mỗi lần thao tác submit để nếu mạng chập chờn retry vẫn dùng cùng 1 key.
+* **Phía Backend & Database (chốt chặn bắt buộc — không bao giờ chỉ tin Frontend):**
+  * Hỗ trợ header \`Idempotency-Key\` (lưu trong Redis/DB với khóa \`UNIQUE\`) để trả về kết quả lần xử lý đầu tiên nếu client retry cùng key.
+  * Hoặc đặt **\`UNIQUE\` constraint** ở Database theo khóa nghiệp vụ tự nhiên (ví dụ cặp \`(employee_id, work_date)\` hoặc trạng thái đang mở) và trả về mã phù hợp (\`409 Conflict\` hoặc idempotent replay tùy nghiệp vụ).`,
+        questionEn: 'Scenario 2: Clicking "Submit" sends two requests and creates two duplicate records. How do you fix this on both Frontend and Backend?',
+        answerEn: `* **Frontend (UX & Accidental Double-Click Guard):**
+  * Disable the submit button while \`isPending\` is true (via TanStack Query mutation state / form submitting state).
+  * Generate a unique \`Idempotency-Key\` (UUID) per user submission attempt so network retries share the same key.
+* **Backend & Database (Mandatory Enforcement — Never Trust Frontend Alone):**
+  * Enforce \`Idempotency-Key\` persistence (Redis/PostgreSQL with a \`UNIQUE\` constraint) so retries return the original outcome instead of executing twice.
+  * And/or enforce a Database **\`UNIQUE\` constraint** on the natural business key (returning \`409 Conflict\` or an idempotent replay as appropriate).`,
+      },
+      {
+        questionVi: 'Tình huống 3: Một lỗi chỉ xảy ra trên Staging/Production mà môi trường local không tái hiện được. Bạn điều tra như thế nào?',
+        answerVi: `1. **So sánh các điểm khác biệt môi trường:**
+   * Biến môi trường (\`env vars\`), cấu hình **CORS**, domain cookie & cờ \`Secure\` trên HTTPS, reverse proxy / WebSocket timeout.
+   * **Timezone / Locale** (ví dụ server chạy UTC còn browser chạy \`Asia/Ho_Chi_Minh\`).
+   * **Khối lượng dữ liệu & Concurrency:** Bảng production có hàng trăm nghìn dòng (lộ câu query thiếu index) hoặc nhiều user ghi đồng thời (lộ race condition).
+2. **Truy vết xuyên tầng bằng Correlation ID / Trace ID:** Dùng \`request_id\` / \`X-Trace-Id\` để nối chuỗi log từ **Frontend → API → Worker → Database**, tái hiện dữ liệu/payload tương ứng ở staging — đồng thời **tuyệt đối không log PII, password hay token**.`,
+        questionEn: 'Scenario 3: A bug only happens on Staging/Production and cannot be reproduced locally. How do you investigate?',
+        answerEn: `1. **Audit Environment Differences:**
+   * Environment variables, **CORS** rules, cookie domain & HTTPS \`Secure\` flags, and reverse-proxy / WebSocket timeouts.
+   * **Timezone / Locale** differences (e.g., UTC server vs client local timezone).
+   * **Data Volume & Concurrency:** Large production tables exposing missing indexes, or concurrent traffic exposing race conditions.
+2. **Cross-Layer Tracing via Correlation / Trace ID:** Follow \`request_id\` / \`X-Trace-Id\` across **Frontend → API → Worker → Database** logs to pinpoint the failing step and payload — while ensuring **PII, passwords, and tokens are never logged**.`,
+      },
     ],
   },
   {
     name: 'AI Interview: Intro, Experience & Fit',
     category: 'AI Interview',
+    notesUpgradeVersion: '9',
     notes: `Định vị chiến lược từ CV:
-- Lợi thế lớn nhất: Kinh nghiệm CFD WebTrade (Client Portal có ví điện tử/nạp rút, KYC, bảo mật, báo cáo và real-time) khớp rất sát với domain thanh toán, ví điện tử, Mobile Banking và Digital Lending của JITS Innovation Labs.
+- Lợi thế lớn nhất: Kinh nghiệm CFD WebTrade (Client Portal có ví điện tử/nạp rút, KYC, bảo mật, báo cáo và real-time) khớp rất sát với domain thanh toán, ví điện tử, Mobile Banking và Digital Lending.
 - Rủi ro cần phòng: CV liệt kê nhiều từ khóa Backend/hệ thống (FastAPI, Kafka, FastStream, Redis Pub/Sub, Debezium CDC, Outbox, K8s). Phải chủ động định vị rõ từ đầu: thế mạnh cốt lõi gần 4 năm là Frontend (React/Next.js, Vue 3/Nuxt 3, TypeScript); còn Python/FastAPI và event-driven là mảng đã trực tiếp tham gia ở mức tính năng cụ thể (TriPlayZ notification pipeline) và tự xây dựng qua personal project WorkPulse.
 - Thời lượng: 40–60 giây/câu (60–90 giây cho câu dự án).
+
+4 điểm interviewer NTT DATA VDS chắc chắn sẽ "xoáy" (CV vs JD):
+1. Khoảng thời gian dự án trong CV: Ở TriPlayZ làm 07/2024–11/2026 nhưng Selected Project ghi 03/2026–10/2026 (tương tự Lotus: 01/2023–05/2024, project ghi 09/2023–03/2024) → Chuẩn bị sẵn câu trả lời ngắn gọn thời gian còn lại làm gì và lý do rời TriPlayZ.
+2. Chiều sâu Backend: Lotus làm FE, sang TriPlayZ mới lên Full-stack → Sẽ bị test kỹ Python async, SQLAlchemy, PostgreSQL transaction/index, REST API.
+3. WorkPulse tech stack lớn (Outbox, Kafka, Debezium CDC, ClickHouse, K8s, OTel, k6) → Giải thích rõ lý do chọn từng công nghệ theo phase/ADR thay vì rải buzzword.
+4. AI Tools: JD nhấn mạnh khả năng đánh giá chất lượng code AI → Chứng minh mình làm chủ AI (Spec + Review + Tests) chứ không phụ thuộc AI.
+
 Câu nối tiếng Anh hữu ích:
 - Cần thời gian suy nghĩ: "Let me think about that for a moment."
 - Đưa ví dụ: "Let me give you a practical example from my previous project."
@@ -2013,6 +2473,30 @@ I believe I can contribute to the frontend development of your products while co
         question: 'Which area do you prefer, frontend or backend?',
         answer: `I currently prefer frontend development because it is where I have the most experience and confidence. However, I also enjoy understanding backend systems because it helps me build better applications and solve problems across the entire system.`,
       },
+      {
+        questionVi: 'Từ 07/2024 đến 02/2026 ở TriPlayZ (và khoảng thời gian ngoài Selected Project trong CV) bạn làm những dự án/công việc gì? Lý do bạn tìm cơ hội mới?',
+        answerVi: `* **Về khoảng thời gian ngoài Selected Project (trước 03/2026 ở TriPlayZ và trước 09/2023 ở Lotus):**
+  * Ở mỗi công ty, phần *Selected Project* trên CV mình chỉ chọn dự án tiêu biểu có tác động kỹ thuật lớn nhất để trình bày sâu, không liệt kê hết các đầu việc bảo trì/internal.
+  * Thời gian còn lại mình tham gia các module nội bộ, phát triển/bảo trì các tính năng web theo yêu cầu sản phẩm (dưới ràng buộc NDA nên mình mô tả theo domain, vai trò Frontend/Full-stack và tech stack React/Vue/TypeScript/Python mà không nêu tên khách hàng).
+* **Lý do rời TriPlayZ / tìm cơ hội mới (giữ tông tích cực):** Mình muốn tìm một môi trường quy mô enterprise với quy trình kỹ thuật chuẩn quốc tế, có cơ hội làm việc với bài toán full-stack phức tạp hơn và mở rộng chiều sâu hệ thống phục vụ khách hàng toàn cầu.`,
+        questionEn: 'What did you work on at TriPlayZ between July 2024 and February 2026 (outside the Selected Project dates on your CV), and why are you looking for a new opportunity?',
+        answerEn: `* **Timeline Outside Selected Projects:**
+  * On my CV, the *Selected Project* section highlights the flagship project with the strongest technical impact at each company rather than listing every maintenance or internal engagement.
+  * During the earlier periods, I built and maintained internal web modules and product features using Vue/Nuxt, React/TypeScript, and API integrations (under NDA, so I focus on domain, role, and stack rather than client names).
+* **Reason for Leaving / Seeking a New Role (Positive Framing):** I’m looking to join an enterprise-scale engineering environment with strong international delivery standards, deeper full-stack system challenges, and global product impact.`,
+      },
+      {
+        questionVi: 'Hãy giới thiệu bản thân bằng Tiếng Anh (~1–1.5 phút, chuẩn B1 rõ cấu trúc) cho vị trí Full-stack Developer tại NTT DATA VDS.',
+        answerVi: `* **Script Tiếng Anh gợi ý (câu ngắn, rõ cấu trúc, từ vựng kỹ thuật quen thuộc):**
+  > "Hi everyone, my name is Nguyen. I'm a Full-stack Software Developer with nearly 4 years of experience building web applications. On the frontend, I mainly work with TypeScript, React, Next.js, Vue 3, and Nuxt 3. On the backend, I build RESTful APIs and event-driven services using Python, FastAPI, SQLAlchemy, PostgreSQL, Redis, and Kafka. In my most recent role at Triplayz, I worked on a CFD trading platform where I built both the Nuxt 3 client portal, an embedded React real-time trading terminal, and a FastAPI notification pipeline consuming Kafka events. I also actively use AI coding tools with a structured spec-and-verification workflow to improve productivity while keeping code quality high. I'm excited about NTT DATA VDS because of your global projects and strong engineering standards, and I'd love to contribute as a Full-stack Developer here."
+* **Mẹo nói mức B1:** Giữ câu ngắn, nhấn rõ 3 ý: *4 năm FE (React/Next, Vue/Nuxt, TS) → BE (Python/FastAPI, PostgreSQL, Redis, Kafka) → TriPlayZ CFD WebTrade + quy trình AI có kiểm soát chất lượng*.`,
+        questionEn: 'Introduce yourself in English (~1–1.5 minutes, structured B1 delivery) for the Full-stack Developer role at NTT DATA VDS.',
+        answerEn: `Hi everyone, my name is Nguyen. I'm a Full-stack Software Developer with nearly 4 years of experience building web applications. On the frontend, I mainly work with TypeScript, React, Next.js, Vue 3, and Nuxt 3. On the backend, I build RESTful APIs and event-driven services using Python, FastAPI, SQLAlchemy, PostgreSQL, Redis, and Kafka.
+
+In my most recent role at Triplayz, I worked on a CFD trading platform where I built both the Nuxt 3 client portal, an embedded React real-time trading terminal, and a FastAPI notification pipeline consuming Kafka events.
+
+I also actively use AI coding tools with a structured spec-and-verification workflow to improve productivity while keeping code quality high. I'm excited about NTT DATA VDS because of your global projects and strong engineering standards, and I'd love to contribute as a Full-stack Developer here.`,
+      },
     ],
   },
   {
@@ -2056,18 +2540,22 @@ This approach helped keep both applications synchronized without requiring a ful
 I also learned that message origin validation and data validation are important for security.`,
       },
       {
-        replaces: ['How do you handle real-time data in web applications?'],
-        upgradeVersion: '7',
-        questionVi: 'Xử lý dữ liệu Real-time (Socket.IO / WebSockets) sao cho ổn định và không giật lag UI?',
-        answerVi: `* **Quản lý vòng đời kết nối:** Xác thực ngay lúc handshake, cấu hình auto-reconnect với **exponential backoff** (tránh nghìn client kết nối lại cùng lúc làm sập server). Khi reconnect thành công, gọi lại REST API snapshot để đồng bộ lại những trạng thái bị lỡ trong lúc rớt mạng.
-* **Tránh rò rỉ bộ nhớ (Memory Leak):** Luôn hủy đăng ký listener (\`socket.off\`) trong \`useEffect\` cleanup (React) hoặc \`onUnmounted\` (Vue).
-* **Tối ưu render tần suất cao:** Gom (batch) hoặc throttle các gói tin cập nhật liên tục (ví dụ cập nhật UI mỗi 100–200ms hoặc theo \`requestAnimationFrame\`), và chỉ re-render đúng dòng/ô dữ liệu thay đổi.`,
-        questionEn: 'How do you handle real-time data (Socket.IO / WebSockets) reliably without causing UI lag?',
-        answerEn: `In my CFD WebTrade project, I used Socket.IO to stream market prices, account equity, margin, orders, and execution updates:
-
-* **Connection Lifecycle Management:** Authenticate during the handshake, configure auto-reconnect with **exponential backoff** (to avoid thundering-herd reconnect spikes), and fetch a REST API snapshot upon reconnection to resync any state missed while offline.
-* **Preventing Memory Leaks:** Always unregister event listeners (\`socket.off\`) inside \`useEffect\` cleanup (React) or \`onUnmounted\` (Vue).
-* **High-Frequency Render Optimization:** Batch or throttle rapid incoming updates (e.g., flushing UI updates every 100–200ms or via \`requestAnimationFrame\`) and update only the specific row or cell that changed.`,
+        replaces: [
+          'How do you handle real-time data in web applications?',
+          'Xử lý dữ liệu Real-time (Socket.IO / WebSockets) sao cho ổn định và không giật lag UI?',
+          'How do you handle real-time data (Socket.IO / WebSockets) reliably without causing UI lag?',
+        ],
+        upgradeVersion: '9',
+        questionVi: 'Trang Trading Terminal nhận dữ liệu Socket.IO liên tục (giá, equity, margin, order) + vẽ Lightweight Charts — bạn tối ưu hiệu năng FE thế nào để không lag UI?',
+        answerVi: `* **Tránh \`setState\` theo từng tick:** Khi giá/equity đổ về hàng chục lần/giây, không gọi \`setState\` trực tiếp mỗi packet; hãy gom batch qua **\`requestAnimationFrame\`** hoặc throttle (ví dụ 100–200ms/lần).
+* **Cập nhật Lightweight Charts bằng Imperative API:** Đẩy nến/tick trực tiếp qua \`series.update()\` thay vì nhét toàn bộ mảng OHLC vào React state gây re-render lớn.
+* **Tách selector nhỏ & tối ưu render:** Dùng **Zustand** với selector theo từng slice nhỏ để chỉ đúng row/ô thay đổi mới render lại.
+* **Quản lý vòng đời kết nối & chống Memory Leak:** Xác thực lúc handshake, cấu hình auto-reconnect với **exponential backoff** + gọi lại REST snapshot sau khi reconnect để bù dữ liệu lỡ; luôn cleanup socket listener (\`socket.off\`) khi **unmount hoặc đổi symbol/timeframe**.`,
+        questionEn: 'In the Trading Terminal receiving continuous Socket.IO ticks (prices, equity, margin, orders) with Lightweight Charts, how do you optimize frontend performance without UI lag?',
+        answerEn: `* **Avoid Per-Tick \`setState\`:** Never trigger React state updates on every incoming price packet; batch updates via **\`requestAnimationFrame\`** or throttling (e.g., every 100–200ms).
+* **Imperative Chart Updates:** Update Lightweight Charts directly using its imperative API (\`series.update()\`) instead of storing full OHLC arrays in React state.
+* **Granular Store Selectors:** Split **Zustand** selectors into small slices so only the affected row or cell re-renders.
+* **Lifecycle & Memory Leak Prevention:** Authenticate during handshake, use **exponential backoff** for auto-reconnect plus a REST snapshot resync upon reconnection, and always unregister listeners (\`socket.off\`) on **unmount or when switching symbol/timeframe**.`,
       },
       {
         question: 'Hãy kể một lần bạn xử lý bug gấp từ QA hoặc khách hàng dưới áp lực cao.',
@@ -2143,14 +2631,16 @@ When I face a problem, I try to investigate it first and then discuss possible s
 I also respect different technical opinions and focus on finding the best solution for the product.`,
       },
       {
-        question: 'How do you handle conflicts with teammates?',
-        answer: `I believe disagreements are normal in software development because different developers may have different technical opinions.
-
-When a conflict happens, I try to understand the other person's point of view first.
-
-Then, I discuss the problem based on technical requirements, maintainability, performance, and business needs rather than personal opinions.
-
-If we cannot reach an agreement, I am happy to discuss the options with the team leader and choose the most suitable solution.`,
+        replaces: ['How do you handle conflicts with teammates?'],
+        upgradeVersion: '9',
+        questionVi: 'Bạn phản ứng thế nào khi nhận comment code review gay gắt hoặc xảy ra bất đồng kỹ thuật với đồng đội?',
+        answerVi: `* **Không mang tính cá nhân (Separate ego from code):** Bất đồng kỹ thuật là bình thường vì mỗi người có góc nhìn khác nhau; trước hết lắng nghe để hiểu đúng lý do của đồng đội/reviewer.
+* **Thảo luận dựa trên dữ liệu & tiêu chí khách quan:** Phân tích các trade-off cụ thể — *maintainability, performance, security, deadline* và **convention chung của team** — thay vì tranh luận theo cảm tính.
+* **Linh hoạt & chốt phương án vì sản phẩm:** Sẵn sàng tiếp thu và sửa nếu phương án của đồng đội hợp lý hơn; nếu hai bên vẫn chưa thống nhất được thì đưa cả 2 phương án kèm trade-off trao đổi ngắn gọn với tech lead để chọn giải pháp tốt nhất cho sản phẩm.`,
+        questionEn: 'How do you handle harsh code review comments or technical disagreements with teammates?',
+        answerEn: `* **Separate Ego from Code:** Technical disagreements are normal; first make sure I fully understand the reviewer's or teammate's perspective and concerns.
+* **Evaluate Objectively on Trade-offs:** Anchor the discussion on concrete engineering criteria — *maintainability, performance, security, deadline*, and **team conventions** — rather than personal preference.
+* **Stay Open & Escalate Constructively:** Gladly adopt the other approach when it is stronger; if deadlocked, summarize both options with trade-offs for the tech lead so the team chooses what is best for the product.`,
       },
       {
         question: 'Why did your project use both Vue and React?',
@@ -2165,18 +2655,20 @@ Using two frameworks increased the integration complexity, but each application 
 We used postMessage to handle communication and synchronization between them.`,
       },
       {
-        question: 'How did you optimize API requests in your previous project?',
-        answer: `In my previous project, some components used the same data across different screens.
-
-If every component called the API independently, it could create many unnecessary requests.
-
-I used Pinia to manage shared application state and implemented client-side caching.
-
-After fetching data, we stored it in the store so other components could reuse it instead of requesting the same information again.
-
-We also needed to refresh or invalidate cached data when the underlying information changed.
-
-According to the project results, this approach reduced redundant API requests by approximately 50%.`,
+        replaces: ['How did you optimize API requests in your previous project?'],
+        upgradeVersion: '9',
+        questionVi: 'Trong dự án Lotus, bạn nói client-side caching với Pinia giảm 50% redundant API requests — bạn đo con số đó thế nào và xử lý cache invalidation ra sao?',
+        answerVi: `* **Cách đo con số 50%:** So sánh tổng số HTTP request trong DevTools **Network tab** (và server access log) trên **cùng một user flow** lặp lại nhiều màn hình trước và sau khi triển khai store caching.
+* **Cơ chế caching & tránh stale data (Cache Invalidation):**
+  1. Lưu dữ liệu dùng chung (danh mục, thông tin user/cấu hình ít đổi) vào **Pinia store** kèm timestamp để các component khác tái sử dụng thay vì gọi lặp.
+  2. **TTL + Invalidation khi có mutation:** Đặt thời gian sống (TTL) phù hợp và xóa/refetch cache ngay khi có thao tác tạo/sửa/xóa hoặc khi nhận sự kiện cập nhật real-time từ **SignalR**.
+  3. **In-flight deduplication:** Nếu nhiều component cùng mount và gọi chung 1 endpoint một lúc, dùng chung 1 Promise đang chạy thay vì bắn nhiều request song song.`,
+        questionEn: 'In the Lotus project, you mentioned client-side caching with Pinia reduced redundant API requests by 50%. How did you measure it and handle cache invalidation?',
+        answerEn: `* **How the 50% Reduction Was Measured:** Compared total API calls in the browser **Network tab** (and server access logs) across the **same multi-screen user flow** before and after introducing Pinia store caching.
+* **Cache Invalidation & Freshness Strategy:**
+  1. Stored shared lookup/domain data in **Pinia** with timestamps so multiple components reused fetched state instead of firing duplicate requests.
+  2. **TTL + Event-Driven Invalidation:** Applied sensible TTLs and explicitly invalidated/refetched cached entries after any create/update/delete mutation or incoming **SignalR** push event.
+  3. **In-Flight Deduplication:** Shared a single in-flight Promise when multiple components mounted simultaneously and requested the same endpoint.`,
       },
       {
         question: 'What would you do if you had a tight deadline but still had several bugs?',
@@ -2187,6 +2679,20 @@ I would prioritize critical issues related to business functionality, data integ
 Then, I would communicate with the QA team, project manager, and team leader to agree on the most important issues to fix first.
 
 I believe meeting a deadline is important, but we should not release a product with critical issues that could affect users or business operations.`,
+      },
+      {
+        questionVi: 'Khi yêu cầu từ khách hàng hoặc PM chưa rõ ràng, bạn xử lý thế nào?',
+        answerVi: `* **Không tự đoán rồi code:** Tự giả định rất dễ dẫn tới làm sai nghiệp vụ và phải đập đi làm lại.
+* **Quy trình làm rõ chủ động:**
+  1. Liệt kê cụ thể các điểm mơ hồ hoặc edge cases còn thiếu (ví dụ: rule validation, quyền truy cập, hành vi khi lỗi/timeout).
+  2. Đề xuất trước **2–3 phương án kèm trade-off** (thời gian làm, tác động UI/DB/API) để PM/BA/khách hàng chọn nhanh thay vì hỏi chung chung.
+  3. Ghi lại quyết định đã chốt rõ ràng (trên ticket/spec/comment) trước khi bắt tay vào implement.`,
+        questionEn: 'How do you handle unclear or ambiguous requirements from a client or PM?',
+        answerEn: `* **Never Guess and Code:** Silent assumptions often lead to wrong business logic and costly rework.
+* **Proactive Clarification Workflow:**
+  1. List the exact ambiguities and missing edge cases (e.g., validation rules, permissions, error/timeout handling).
+  2. Propose **2–3 concrete options with trade-offs** (effort, UX, API/DB impact) so the PM/BA/client can decide quickly rather than answering open-ended questions.
+  3. Document the confirmed decision clearly on the ticket/spec before starting implementation.`,
       },
     ],
   },
@@ -2264,29 +2770,39 @@ I also value constructive feedback because it helps me identify areas where I ca
 I do not expect everything to be perfect, but I believe an open and supportive working environment helps everyone grow.`,
       },
       {
-        question: 'Are you willing to learn Java or Node.js if the project requires it?',
-        answer: `Yes, absolutely.
-
-My strongest programming languages are JavaScript and TypeScript, and I have also been learning Python.
-
-I understand that different projects may require different technologies.
-
-I am comfortable learning new programming languages and frameworks. I usually start with the official documentation, build small examples, and then apply what I learn to practical tasks.`,
+        replaces: ['Are you willing to learn Java or Node.js if the project requires it?'],
+        upgradeVersion: '9',
+        questionVi: 'JD có nhắc tới Go hoặc Java/Spring Boot (hoặc Node.js), trong khi bạn đang dùng Python/FastAPI — nếu dự án yêu cầu chuyển sang ngôn ngữ mới bạn nghĩ sao?',
+        answerVi: `* **Hoàn toàn sẵn sàng và tự tin thích nghi nhanh:** Ngôn ngữ mạnh nhất của mình hiện là **JavaScript/TypeScript** và **Python (FastAPI)**, nhưng cốt lõi của Backend Engineering — thiết kế REST API, database transaction, concurrency, clean architecture, tối ưu truy vấn SQL và viết automated tests — đều có thể **chuyển giao trực tiếp** sang Go, Java/Spring Boot hay Node.js.
+* **Cách đóng góp thực tế:** Mình có thể đóng góp ngay từ ngày đầu bằng thế mạnh **TypeScript/React/Vue và Python**, đồng thời học nhanh Go/Java theo tài liệu chính thức, làm bài tập nhỏ và áp dụng vào task thực tế khi dự án yêu cầu.`,
+        questionEn: 'The JD mentions Go or Java/Spring Boot (or Node.js) while you mainly use Python/FastAPI — how do you feel about picking up a new backend language if the project requires it?',
+        answerEn: `* **Completely open and confident in ramping up quickly:** My strongest languages today are **JavaScript/TypeScript** and **Python (FastAPI)**, and core backend engineering fundamentals — REST API design, database transactions, concurrency, clean architecture, SQL optimization, and automated testing — transfer directly to Go, Java/Spring Boot, or Node.js.
+* **Practical Value:** I can contribute immediately with **TypeScript (React/Vue) and Python**, while ramping up rapidly on Go or Java via official documentation and small hands-on prototypes whenever the project needs it.`,
       },
       {
-        upgradeVersion: '7',
+        upgradeVersion: '9',
         questionVi: 'Bạn có câu hỏi nào dành cho nhà tuyển dụng không? (Câu hỏi ngược lại ghi điểm cuối buổi)',
-        answerVi: `Cuối buổi, đừng bao giờ nói *"Em không có câu hỏi nào"*. Chọn hỏi 2–3 câu sau để thể hiện tư duy làm Product chuyên nghiệp:
+        answerVi: `Cuối buổi, đừng bao giờ nói *"Em không có câu hỏi nào"*. Tùy công ty, chọn hỏi 2–3 câu sau để thể hiện tư duy làm Product/Enterprise chuyên nghiệp:
 
+### Dành cho NTT DATA VDS / Dự án Global Enterprise
+1. **Về Tech Stack & Quy mô team:** *"Team mà em sẽ join hiện tại đang sử dụng tech stack cụ thể nào (ví dụ React hay Vue, Python hay Java/Go) và quy mô team ra sao ạ?"*
+2. **Về quy trình làm việc toàn cầu:** *"Quy trình làm việc với khách hàng quốc tế ở đây diễn ra thế nào — developer có giao tiếp trực tiếp với khách hàng qua Slack/Jira/meeting hay thông qua BA/BrSE ạ?"*
+3. **Về AI tools & Kỳ vọng:** *"Hiện tại team đang áp dụng AI tools vào quy trình phát triển và code review ở mức độ nào, và kỳ vọng trong 3–6 tháng đầu cho vị trí này là gì ạ?"*
+
+### Dành cho Product Fintech / Framework nội bộ (tham khảo thêm)
 1. **Về Framework nội bộ:** *"Anh/chị có thể chia sẻ thêm một chút về kiến trúc của Framework nội bộ bên mình đang dùng không ạ (nó phát triển dựa trên nền tảng JS/React hay kiến trúc low-code/config-driven), và một dev mới thường mất khoảng bao lâu để làm quen và đóng góp tính năng đầu tiên?"*
-2. **Về cơ cấu công việc:** *"Với vị trí này trong 6 tháng đầu, tỷ trọng công việc giữa Frontend (React/JS) và Backend (Java/Python) thường sẽ phân bổ khoảng bao nhiêu phần trăm ạ?"*
-3. **Về quy trình làm việc:** *"Trong team Product hiện tại, quy trình phối hợp giữa BA, Dev, QA khi nhận yêu cầu tùy biến cho từng khách hàng ngân hàng diễn ra như thế nào ạ?"*`,
+2. **Về cơ cấu công việc:** *"Với vị trí này trong 6 tháng đầu, tỷ trọng công việc giữa Frontend (React/JS) và Backend (Java/Python) thường sẽ phân bổ khoảng bao nhiêu phần trăm ạ?"*`,
         questionEn: 'Do you have any questions for us?',
-        answerEn: `Yes, I have a few product-focused questions:
+        answerEn: `Yes, I have a few tailored questions depending on the team context:
 
+### For NTT DATA VDS / Global Enterprise Teams
+1. **Team Tech Stack & Size:** "Which specific tech stack is the team I’d join currently using (e.g., React vs. Vue, Python vs. Java/Go), and how large is the team?"
+2. **Global Client Collaboration:** "How does collaboration with international clients work day-to-day — do developers communicate directly with clients via Slack, Jira, and meetings, or primarily through a BA/BrSE?"
+3. **AI Tooling & Expectations:** "To what extent is the team currently adopting AI tools in development and code review, and what are the key expectations for this role in the first 3–6 months?"
+
+### For Fintech Product / Internal Framework Teams
 1. **On the internal framework:** "Could you share a bit more about the architecture of your internal framework (whether it is built on JS/React or a low-code/config-driven model), and how long it typically takes a new developer to ramp up and ship their first feature?"
-2. **On role split:** "For this role during the first 6 months, roughly what percentage of the workload is Frontend (React/JS) versus Backend (Java/Python)?"
-3. **On team workflow:** "In the current Product team, how do BA, Dev, and QA collaborate when customizing features for individual banking clients?"`,
+2. **On role split:** "For this role during the first 6 months, roughly what percentage of the workload is Frontend (React/JS) versus Backend (Java/Python)?"`,
       },
     ],
   },
