@@ -1,10 +1,11 @@
 import { Router } from 'express';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { detectInterviewLang, splitSingleLangFields } from '../../shared/interview-lang';
 import type { AppDb } from '../db/client';
 import { interviewChecklist, interviewQuestions, interviewTopics } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import {
   serializeInterviewChecklist,
@@ -21,13 +22,25 @@ import {
 } from './schemas';
 import { idParam, toDate } from './helpers';
 
-async function assertTopicExists(db: AppDb, id: number): Promise<void> {
+async function assertTopicExists(db: AppDb, id: number, ownerId: OwnerId): Promise<void> {
   const rows = await db
     .select({ id: interviewTopics.id })
     .from(interviewTopics)
-    .where(eq(interviewTopics.id, id))
+    .where(and(eq(interviewTopics.id, id), ownerMatch(interviewTopics.userId, ownerId)))
     .limit(1);
   if (rows.length === 0) throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
+}
+
+async function assertQuestionOwned(db: AppDb, questionId: number, ownerId: OwnerId) {
+  const rows = await db
+    .select({ question: interviewQuestions })
+    .from(interviewQuestions)
+    .innerJoin(interviewTopics, eq(interviewQuestions.topicId, interviewTopics.id))
+    .where(and(eq(interviewQuestions.id, questionId), ownerMatch(interviewTopics.userId, ownerId)))
+    .limit(1);
+  const existing = rows[0]?.question;
+  if (!existing) throw AppError.notFound('Không tìm thấy câu hỏi.');
+  return existing;
 }
 
 export function interviewRouter(db: AppDb): Router {
@@ -36,17 +49,27 @@ export function interviewRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (_req, res) => {
-      const [topicRows, questionRows, checklistRows] = await Promise.all([
-        db.select().from(interviewTopics).orderBy(asc(interviewTopics.sortOrder), asc(interviewTopics.id)),
+      const ownerId = getOwnerId(res);
+      const [topicRows, checklistRows] = await Promise.all([
         db
           .select()
-          .from(interviewQuestions)
-          .orderBy(asc(interviewQuestions.id)),
+          .from(interviewTopics)
+          .where(ownerMatch(interviewTopics.userId, ownerId))
+          .orderBy(asc(interviewTopics.sortOrder), asc(interviewTopics.id)),
         db
           .select()
           .from(interviewChecklist)
+          .where(ownerMatch(interviewChecklist.userId, ownerId))
           .orderBy(asc(interviewChecklist.sortOrder), asc(interviewChecklist.id)),
       ]);
+      const topicIds = topicRows.map((t) => t.id);
+      const questionRows = topicIds.length
+        ? await db
+            .select()
+            .from(interviewQuestions)
+            .where(inArray(interviewQuestions.topicId, topicIds))
+            .orderBy(asc(interviewQuestions.id))
+        : [];
 
       res.json({
         topics: topicRows.map((topic) =>
@@ -63,10 +86,12 @@ export function interviewRouter(db: AppDb): Router {
   router.post(
     '/topics',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(interviewTopicCreateSchema, req.body);
       const [row] = await db
         .insert(interviewTopics)
         .values({
+          userId: ownerId,
           name: input.name,
           category: input.category,
           status: input.status,
@@ -84,8 +109,9 @@ export function interviewRouter(db: AppDb): Router {
   router.patch(
     '/topics/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      await assertTopicExists(db, id);
+      await assertTopicExists(db, id, ownerId);
       const input = parseInput(interviewTopicUpdateSchema, req.body);
       const updates: Partial<typeof interviewTopics.$inferInsert> = { updatedAt: new Date() };
       if (input.name !== undefined) updates.name = input.name;
@@ -103,7 +129,7 @@ export function interviewRouter(db: AppDb): Router {
       const [row] = await db
         .update(interviewTopics)
         .set(updates)
-        .where(eq(interviewTopics.id, id))
+        .where(and(eq(interviewTopics.id, id), ownerMatch(interviewTopics.userId, ownerId)))
         .returning();
       if (!row) throw new Error('Failed to update interview topic');
       const questionRows = await db
@@ -117,10 +143,11 @@ export function interviewRouter(db: AppDb): Router {
   router.delete(
     '/topics/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const [deleted] = await db
         .delete(interviewTopics)
-        .where(eq(interviewTopics.id, id))
+        .where(and(eq(interviewTopics.id, id), ownerMatch(interviewTopics.userId, ownerId)))
         .returning({ id: interviewTopics.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
       res.status(204).end();
@@ -131,7 +158,7 @@ export function interviewRouter(db: AppDb): Router {
     '/topics/:id/questions',
     asyncHandler(async (req, res) => {
       const topicId = idParam(req.params.id);
-      await assertTopicExists(db, topicId);
+      await assertTopicExists(db, topicId, getOwnerId(res));
       const input = parseInput(interviewQuestionCreateSchema, req.body);
 
       const hasExplicitBilingualQuestion =
@@ -176,13 +203,7 @@ export function interviewRouter(db: AppDb): Router {
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
       const input = parseInput(interviewQuestionUpdateSchema, req.body);
-
-      const [existing] = await db
-        .select()
-        .from(interviewQuestions)
-        .where(eq(interviewQuestions.id, id))
-        .limit(1);
-      if (!existing) throw AppError.notFound('Không tìm thấy câu hỏi.');
+      const existing = await assertQuestionOwned(db, id, getOwnerId(res));
 
       let nextQuestionVi = input.questionVi !== undefined ? input.questionVi : existing.questionVi;
       let nextQuestionEn = input.questionEn !== undefined ? input.questionEn : existing.questionEn;
@@ -257,6 +278,7 @@ export function interviewRouter(db: AppDb): Router {
     '/questions/:id',
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
+      await assertQuestionOwned(db, id, getOwnerId(res));
       const [deleted] = await db
         .delete(interviewQuestions)
         .where(eq(interviewQuestions.id, id))
@@ -269,10 +291,12 @@ export function interviewRouter(db: AppDb): Router {
   router.post(
     '/checklist',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(interviewChecklistCreateSchema, req.body);
       const [row] = await db
         .insert(interviewChecklist)
         .values({
+          userId: ownerId,
           title: input.title,
           category: input.category,
           isCompleted: input.isCompleted ?? false,
@@ -289,6 +313,7 @@ export function interviewRouter(db: AppDb): Router {
   router.patch(
     '/checklist/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const input = parseInput(interviewChecklistUpdateSchema, req.body);
       const updates: Partial<typeof interviewChecklist.$inferInsert> = {};
@@ -303,7 +328,7 @@ export function interviewRouter(db: AppDb): Router {
       const [row] = await db
         .update(interviewChecklist)
         .set(updates)
-        .where(eq(interviewChecklist.id, id))
+        .where(and(eq(interviewChecklist.id, id), ownerMatch(interviewChecklist.userId, ownerId)))
         .returning();
       if (!row) throw AppError.notFound('Không tìm thấy mục checklist.');
       res.json(serializeInterviewChecklist(row));
@@ -313,10 +338,11 @@ export function interviewRouter(db: AppDb): Router {
   router.delete(
     '/checklist/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const [deleted] = await db
         .delete(interviewChecklist)
-        .where(eq(interviewChecklist.id, id))
+        .where(and(eq(interviewChecklist.id, id), ownerMatch(interviewChecklist.userId, ownerId)))
         .returning({ id: interviewChecklist.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy mục checklist.');
       res.status(204).end();

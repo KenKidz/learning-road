@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { asc, sql } from 'drizzle-orm';
+import { asc, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppDb } from '../db/client';
 import {
@@ -39,6 +39,7 @@ import { splitSingleLangFields } from '../../shared/interview-lang';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
 import { isValidDateString } from '../lib/dates';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { serializeCourse, serializeInterviewQuestion, serializeTopic } from '../services/serializers';
 import { loadCourses } from '../services/courses';
@@ -275,24 +276,58 @@ type ImportData = z.infer<typeof importSchema>['data'];
 
 const toDate = (value: string | null): Date | null => (value ? new Date(value) : null);
 
-async function buildExport(db: AppDb): Promise<ExportPayload> {
-  const [settingsRow, courseBundles, taskDtos, sessionDtos, projectRows, featureRows] =
-    await Promise.all([
-      getSettingsRow(db),
-      loadCourses(db),
-      loadTaskDtos(db),
-      loadSessionDtos(db),
-      db.select().from(projects).orderBy(asc(projects.sortOrder), asc(projects.id)),
-      db.select().from(projectFeatures).orderBy(asc(projectFeatures.sortOrder), asc(projectFeatures.id)),
-    ]);
-
-  const [topicRows, questionRows, checklistRows, jobRows, noteRows] = await Promise.all([
-    db.select().from(interviewTopics).orderBy(asc(interviewTopics.sortOrder), asc(interviewTopics.id)),
-    db.select().from(interviewQuestions).orderBy(asc(interviewQuestions.id)),
-    db.select().from(interviewChecklist).orderBy(asc(interviewChecklist.sortOrder), asc(interviewChecklist.id)),
-    db.select().from(jobApplications).orderBy(asc(jobApplications.id)),
-    db.select().from(learningNotes).orderBy(asc(learningNotes.id)),
+async function buildExport(db: AppDb, ownerId: OwnerId): Promise<ExportPayload> {
+  const [settingsRow, courseBundles, taskDtos, sessionDtos, projectRows] = await Promise.all([
+    getSettingsRow(db, ownerId),
+    loadCourses(db, undefined, ownerId),
+    loadTaskDtos(db, [], ownerId),
+    loadSessionDtos(db, [], ownerId),
+    db
+      .select()
+      .from(projects)
+      .where(ownerMatch(projects.userId, ownerId))
+      .orderBy(asc(projects.sortOrder), asc(projects.id)),
   ]);
+
+  const projectIds = projectRows.map((p) => p.id);
+  const [featureRows, topicRows, checklistRows, jobRows, noteRows] = await Promise.all([
+    projectIds.length
+      ? db
+          .select()
+          .from(projectFeatures)
+          .where(inArray(projectFeatures.projectId, projectIds))
+          .orderBy(asc(projectFeatures.sortOrder), asc(projectFeatures.id))
+      : [],
+    db
+      .select()
+      .from(interviewTopics)
+      .where(ownerMatch(interviewTopics.userId, ownerId))
+      .orderBy(asc(interviewTopics.sortOrder), asc(interviewTopics.id)),
+    db
+      .select()
+      .from(interviewChecklist)
+      .where(ownerMatch(interviewChecklist.userId, ownerId))
+      .orderBy(asc(interviewChecklist.sortOrder), asc(interviewChecklist.id)),
+    db
+      .select()
+      .from(jobApplications)
+      .where(ownerMatch(jobApplications.userId, ownerId))
+      .orderBy(asc(jobApplications.id)),
+    db
+      .select()
+      .from(learningNotes)
+      .where(ownerMatch(learningNotes.userId, ownerId))
+      .orderBy(asc(learningNotes.id)),
+  ]);
+
+  const topicIds = topicRows.map((t) => t.id);
+  const questionRows = topicIds.length
+    ? await db
+        .select()
+        .from(interviewQuestions)
+        .where(inArray(interviewQuestions.topicId, topicIds))
+        .orderBy(asc(interviewQuestions.id))
+    : [];
 
   const topics = topicRows.map((topic) => ({
     id: topic.id,
@@ -389,23 +424,20 @@ async function buildExport(db: AppDb): Promise<ExportPayload> {
   };
 }
 
-async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
+async function restore(db: AppDb, data: ImportData, ownerId: OwnerId): Promise<ImportResult> {
   await db.transaction(async (tx) => {
-    await tx.delete(learningNotes);
-    await tx.delete(jobApplications);
-    await tx.delete(interviewChecklist);
-    await tx.delete(interviewQuestions);
-    await tx.delete(interviewTopics);
-    await tx.delete(projectFeatures);
-    await tx.delete(projects);
-    await tx.delete(studySessions);
-    await tx.delete(tasks);
-    await tx.delete(courseTopics);
-    await tx.delete(courses);
-    await tx.delete(userSettings);
+    await tx.delete(learningNotes).where(ownerMatch(learningNotes.userId, ownerId));
+    await tx.delete(jobApplications).where(ownerMatch(jobApplications.userId, ownerId));
+    await tx.delete(interviewChecklist).where(ownerMatch(interviewChecklist.userId, ownerId));
+    await tx.delete(interviewTopics).where(ownerMatch(interviewTopics.userId, ownerId));
+    await tx.delete(projects).where(ownerMatch(projects.userId, ownerId));
+    await tx.delete(studySessions).where(ownerMatch(studySessions.userId, ownerId));
+    await tx.delete(tasks).where(ownerMatch(tasks.userId, ownerId));
+    await tx.delete(courses).where(ownerMatch(courses.userId, ownerId));
+    await tx.delete(userSettings).where(ownerMatch(userSettings.userId, ownerId));
 
     await tx.insert(userSettings).values({
-      id: data.settings.id,
+      userId: ownerId,
       timezone: data.settings.timezone,
       roadmapStartDate: data.settings.roadmapStartDate,
       dailyGoalMinutes: data.settings.dailyGoalMinutes,
@@ -422,95 +454,120 @@ async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
       updatedAt: new Date(data.settings.updatedAt),
     });
 
+    const courseIdMap = new Map<number, number>();
     for (const course of data.courses) {
-      await tx.insert(courses).values({
-        id: course.id,
-        title: course.title,
-        category: course.category,
-        priority: course.priority,
-        durationHours: course.durationHours,
-        description: course.description,
-        objectives: course.objectives,
-        status: course.status,
-        progressManual: course.progressManual,
-        weight: course.weight,
-        sortOrder: course.sortOrder,
-        isSeeded: course.isSeeded,
-        link: course.link,
-        notes: course.notes,
-        startedAt: toDate(course.startedAt),
-        completedAt: toDate(course.completedAt),
-        createdAt: new Date(course.createdAt),
-        updatedAt: new Date(course.updatedAt),
-      });
-    }
-    if (data.courses.length > 0) {
-      const topics = data.courses.flatMap((course) =>
-        course.topics.map((topic) => ({
-          ...topic,
-          courseId: course.id,
-        })),
-      );
-      if (topics.length > 0) await tx.insert(courseTopics).values(topics);
-    }
-
-    for (const project of data.projects) {
-      await tx.insert(projects).values({
-        id: project.id,
-        name: project.name,
-        description: project.description,
-        status: project.status,
-        startedAt: toDate(project.startedAt),
-        targetDate: project.targetDate,
-        completedAt: toDate(project.completedAt),
-        isSeeded: project.isSeeded,
-        sortOrder: project.sortOrder,
-        createdAt: new Date(project.createdAt),
-        updatedAt: new Date(project.updatedAt),
-      });
-      for (const feature of project.features) {
-        await tx.insert(projectFeatures).values({
-          id: feature.id,
-          projectId: project.id,
-          title: feature.title,
-          description: feature.description,
-          status: feature.status,
-          priority: feature.priority,
-          checklist: feature.checklist,
-          targetDate: feature.targetDate,
-          notes: feature.notes,
-          sortOrder: feature.sortOrder,
-          createdAt: new Date(feature.createdAt),
-          updatedAt: new Date(feature.updatedAt),
-        });
+      const [inserted] = await tx
+        .insert(courses)
+        .values({
+          userId: ownerId,
+          title: course.title,
+          category: course.category,
+          priority: course.priority,
+          durationHours: course.durationHours,
+          description: course.description,
+          objectives: course.objectives,
+          status: course.status,
+          progressManual: course.progressManual,
+          weight: course.weight,
+          sortOrder: course.sortOrder,
+          isSeeded: course.isSeeded,
+          link: course.link,
+          notes: course.notes,
+          startedAt: toDate(course.startedAt),
+          completedAt: toDate(course.completedAt),
+          createdAt: new Date(course.createdAt),
+          updatedAt: new Date(course.updatedAt),
+        })
+        .returning({ id: courses.id });
+      const targetCourseId = inserted!.id;
+      courseIdMap.set(course.id, targetCourseId);
+      if (course.topics.length > 0) {
+        await tx.insert(courseTopics).values(
+          course.topics.map((topic) => ({
+            courseId: targetCourseId,
+            title: topic.title,
+            description: topic.description,
+            kind: topic.kind,
+            isCompleted: topic.isCompleted,
+            sortOrder: topic.sortOrder,
+          })),
+        );
       }
     }
 
+    const projectIdMap = new Map<number, number>();
+    for (const project of data.projects) {
+      const [inserted] = await tx
+        .insert(projects)
+        .values({
+          userId: ownerId,
+          name: project.name,
+          description: project.description,
+          status: project.status,
+          startedAt: toDate(project.startedAt),
+          targetDate: project.targetDate,
+          completedAt: toDate(project.completedAt),
+          isSeeded: project.isSeeded,
+          sortOrder: project.sortOrder,
+          createdAt: new Date(project.createdAt),
+          updatedAt: new Date(project.updatedAt),
+        })
+        .returning({ id: projects.id });
+      const targetProjectId = inserted!.id;
+      projectIdMap.set(project.id, targetProjectId);
+      if (project.features.length > 0) {
+        await tx.insert(projectFeatures).values(
+          project.features.map((feature) => ({
+            projectId: targetProjectId,
+            title: feature.title,
+            description: feature.description,
+            status: feature.status,
+            priority: feature.priority,
+            checklist: feature.checklist,
+            targetDate: feature.targetDate,
+            notes: feature.notes,
+            sortOrder: feature.sortOrder,
+            createdAt: new Date(feature.createdAt),
+            updatedAt: new Date(feature.updatedAt),
+          })),
+        );
+      }
+    }
+
+    const taskIdMap = new Map<number, number>();
     for (const task of data.tasks) {
-      await tx.insert(tasks).values({
-        id: task.id,
-        title: task.title,
-        description: task.description,
-        type: task.type,
-        relatedCourseId: task.relatedCourseId,
-        relatedProjectId: task.relatedProjectId,
-        plannedDate: task.plannedDate,
-        dueDate: task.dueDate,
-        estimatedMinutes: task.estimatedMinutes,
-        actualMinutes: task.actualMinutes,
-        status: task.status,
-        priority: task.priority,
-        completedAt: toDate(task.completedAt),
-        createdAt: new Date(task.createdAt),
-        updatedAt: new Date(task.updatedAt),
-      });
+      const mappedCourseId =
+        task.relatedCourseId !== null ? courseIdMap.get(task.relatedCourseId) ?? null : null;
+      const mappedProjectId =
+        task.relatedProjectId !== null ? projectIdMap.get(task.relatedProjectId) ?? null : null;
+      const [inserted] = await tx
+        .insert(tasks)
+        .values({
+          userId: ownerId,
+          title: task.title,
+          description: task.description,
+          type: task.type,
+          relatedCourseId: mappedCourseId,
+          relatedProjectId: mappedProjectId,
+          plannedDate: task.plannedDate,
+          dueDate: task.dueDate,
+          estimatedMinutes: task.estimatedMinutes,
+          actualMinutes: task.actualMinutes,
+          status: task.status,
+          priority: task.priority,
+          completedAt: toDate(task.completedAt),
+          createdAt: new Date(task.createdAt),
+          updatedAt: new Date(task.updatedAt),
+        })
+        .returning({ id: tasks.id });
+      taskIdMap.set(task.id, inserted!.id);
     }
 
     for (const session of data.studySessions) {
       await tx.insert(studySessions).values({
-        id: session.id,
-        courseId: session.courseId,
-        taskId: session.taskId,
+        userId: ownerId,
+        courseId: session.courseId !== null ? courseIdMap.get(session.courseId) ?? null : null,
+        taskId: session.taskId !== null ? taskIdMap.get(session.taskId) ?? null : null,
         startedAt: new Date(session.startedAt),
         endedAt: toDate(session.endedAt),
         durationMinutes: session.durationMinutes,
@@ -519,40 +576,49 @@ async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
       });
     }
 
+    const topicIdMap = new Map<number, number>();
     for (const topic of data.interviewTopics) {
-      await tx.insert(interviewTopics).values({
-        id: topic.id,
-        name: topic.name,
-        category: topic.category,
-        status: topic.status,
-        lastReviewedAt: toDate(topic.lastReviewedAt),
-        notes: topic.notes,
-        sortOrder: topic.sortOrder,
-        isSeeded: topic.isSeeded,
-        createdAt: new Date(topic.createdAt),
-        updatedAt: new Date(topic.updatedAt),
-      });
-      for (const question of topic.questions) {
-        const fields = normalizeImportedQuestion(question);
-        await tx.insert(interviewQuestions).values({
-          id: question.id,
-          topicId: topic.id,
-          questionVi: fields.questionVi,
-          questionEn: fields.questionEn,
-          answerVi: fields.answerVi,
-          answerEn: fields.answerEn,
-          confidenceLevel: question.confidenceLevel,
-          lastReviewedAt: toDate(question.lastReviewedAt),
-          createdAt: new Date(question.createdAt),
-          updatedAt: new Date(question.updatedAt),
-        });
+      const [inserted] = await tx
+        .insert(interviewTopics)
+        .values({
+          userId: ownerId,
+          name: topic.name,
+          category: topic.category,
+          status: topic.status,
+          lastReviewedAt: toDate(topic.lastReviewedAt),
+          notes: topic.notes,
+          sortOrder: topic.sortOrder,
+          isSeeded: topic.isSeeded,
+          createdAt: new Date(topic.createdAt),
+          updatedAt: new Date(topic.updatedAt),
+        })
+        .returning({ id: interviewTopics.id });
+      const targetTopicId = inserted!.id;
+      topicIdMap.set(topic.id, targetTopicId);
+      if (topic.questions.length > 0) {
+        await tx.insert(interviewQuestions).values(
+          topic.questions.map((question) => {
+            const fields = normalizeImportedQuestion(question);
+            return {
+              topicId: targetTopicId,
+              questionVi: fields.questionVi,
+              questionEn: fields.questionEn,
+              answerVi: fields.answerVi,
+              answerEn: fields.answerEn,
+              confidenceLevel: question.confidenceLevel,
+              lastReviewedAt: toDate(question.lastReviewedAt),
+              createdAt: new Date(question.createdAt),
+              updatedAt: new Date(question.updatedAt),
+            };
+          }),
+        );
       }
     }
 
     if (data.interviewChecklist.length > 0) {
       await tx.insert(interviewChecklist).values(
         data.interviewChecklist.map((item) => ({
-          id: item.id,
+          userId: ownerId,
           title: item.title,
           category: item.category,
           isCompleted: item.isCompleted,
@@ -566,7 +632,7 @@ async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
 
     for (const job of data.jobApplications) {
       await tx.insert(jobApplications).values({
-        id: job.id,
+        userId: ownerId,
         company: job.company,
         position: job.position,
         jobUrl: job.jobUrl,
@@ -582,37 +648,29 @@ async function restore(db: AppDb, data: ImportData): Promise<ImportResult> {
     }
 
     for (const note of data.learningNotes) {
+      let mappedRelatedType = note.relatedType;
+      let mappedRelatedId: number | null = null;
+      if (note.relatedType === 'course' && note.relatedId !== null) {
+        mappedRelatedId = courseIdMap.get(note.relatedId) ?? null;
+      } else if (note.relatedType === 'task' && note.relatedId !== null) {
+        mappedRelatedId = taskIdMap.get(note.relatedId) ?? null;
+      } else if (note.relatedType === 'project' && note.relatedId !== null) {
+        mappedRelatedId = projectIdMap.get(note.relatedId) ?? null;
+      } else if (note.relatedType === 'interview_topic' && note.relatedId !== null) {
+        mappedRelatedId = topicIdMap.get(note.relatedId) ?? null;
+      }
+      if (mappedRelatedType !== 'general' && mappedRelatedId === null) {
+        mappedRelatedType = 'general';
+      }
       await tx.insert(learningNotes).values({
-        id: note.id,
+        userId: ownerId,
         title: note.title,
         contentMarkdown: note.contentMarkdown,
-        relatedType: note.relatedType,
-        relatedId: note.relatedId,
+        relatedType: mappedRelatedType,
+        relatedId: mappedRelatedId,
         createdAt: new Date(note.createdAt),
         updatedAt: new Date(note.updatedAt),
       });
-    }
-
-    const sequences: [string, string][] = [
-      ['user_settings', 'id'],
-      ['courses', 'id'],
-      ['course_topics', 'id'],
-      ['projects', 'id'],
-      ['project_features', 'id'],
-      ['tasks', 'id'],
-      ['study_sessions', 'id'],
-      ['interview_topics', 'id'],
-      ['interview_questions', 'id'],
-      ['interview_checklist', 'id'],
-      ['job_applications', 'id'],
-      ['learning_notes', 'id'],
-    ];
-    for (const [table, column] of sequences) {
-      await tx.execute(
-        sql.raw(
-          `SELECT setval(pg_get_serial_sequence('${table}', '${column}'), COALESCE((SELECT MAX(${column}) FROM ${table}), 0) + 1, false)`,
-        ),
-      );
     }
   });
 
@@ -680,6 +738,7 @@ function diffCount(incoming: number, toAdd: number) {
 async function previewMerge(
   db: AppDb,
   payload: z.infer<typeof importSchema>,
+  ownerId: OwnerId,
 ): Promise<ImportPreviewResult> {
   const data = payload.data;
   const [
@@ -692,14 +751,14 @@ async function previewMerge(
     existingJobs,
     existingNotes,
   ] = await Promise.all([
-    db.select().from(courses),
-    db.select().from(tasks),
-    db.select().from(studySessions),
-    db.select().from(projects),
-    db.select().from(interviewTopics),
-    db.select().from(interviewChecklist),
-    db.select().from(jobApplications),
-    db.select().from(learningNotes),
+    db.select().from(courses).where(ownerMatch(courses.userId, ownerId)),
+    db.select().from(tasks).where(ownerMatch(tasks.userId, ownerId)),
+    db.select().from(studySessions).where(ownerMatch(studySessions.userId, ownerId)),
+    db.select().from(projects).where(ownerMatch(projects.userId, ownerId)),
+    db.select().from(interviewTopics).where(ownerMatch(interviewTopics.userId, ownerId)),
+    db.select().from(interviewChecklist).where(ownerMatch(interviewChecklist.userId, ownerId)),
+    db.select().from(jobApplications).where(ownerMatch(jobApplications.userId, ownerId)),
+    db.select().from(learningNotes).where(ownerMatch(learningNotes.userId, ownerId)),
   ]);
 
   const existingCourseByKey = new Map(
@@ -826,7 +885,7 @@ async function previewMerge(
   };
 }
 
-async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> {
+async function mergeRestore(db: AppDb, data: ImportData, ownerId: OwnerId): Promise<ImportResult> {
   const imported = {
     courses: 0,
     tasks: 0,
@@ -849,28 +908,37 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
   await db.transaction(async (tx) => {
     const [
       existingCourses,
-      existingCourseTopics,
       existingProjects,
-      existingFeatures,
       existingTasks,
       existingSessions,
       existingTopics,
-      existingQuestions,
       existingChecklist,
       existingJobs,
       existingNotes,
     ] = await Promise.all([
-      tx.select().from(courses),
-      tx.select().from(courseTopics),
-      tx.select().from(projects),
-      tx.select().from(projectFeatures),
-      tx.select().from(tasks),
-      tx.select().from(studySessions),
-      tx.select().from(interviewTopics),
-      tx.select().from(interviewQuestions),
-      tx.select().from(interviewChecklist),
-      tx.select().from(jobApplications),
-      tx.select().from(learningNotes),
+      tx.select().from(courses).where(ownerMatch(courses.userId, ownerId)),
+      tx.select().from(projects).where(ownerMatch(projects.userId, ownerId)),
+      tx.select().from(tasks).where(ownerMatch(tasks.userId, ownerId)),
+      tx.select().from(studySessions).where(ownerMatch(studySessions.userId, ownerId)),
+      tx.select().from(interviewTopics).where(ownerMatch(interviewTopics.userId, ownerId)),
+      tx.select().from(interviewChecklist).where(ownerMatch(interviewChecklist.userId, ownerId)),
+      tx.select().from(jobApplications).where(ownerMatch(jobApplications.userId, ownerId)),
+      tx.select().from(learningNotes).where(ownerMatch(learningNotes.userId, ownerId)),
+    ]);
+
+    const courseIds = existingCourses.map((c) => c.id);
+    const projectIds = existingProjects.map((p) => p.id);
+    const topicIds = existingTopics.map((t) => t.id);
+    const [existingCourseTopics, existingFeatures, existingQuestions] = await Promise.all([
+      courseIds.length
+        ? tx.select().from(courseTopics).where(inArray(courseTopics.courseId, courseIds))
+        : [],
+      projectIds.length
+        ? tx.select().from(projectFeatures).where(inArray(projectFeatures.projectId, projectIds))
+        : [],
+      topicIds.length
+        ? tx.select().from(interviewQuestions).where(inArray(interviewQuestions.topicId, topicIds))
+        : [],
     ]);
 
     const courseByKey = new Map(existingCourses.map((c) => [courseKey(c.title, c.category), c.id]));
@@ -886,6 +954,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
         const [inserted] = await tx
           .insert(courses)
           .values({
+            userId: ownerId,
             title: course.title,
             category: course.category,
             priority: course.priority,
@@ -942,6 +1011,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
         const [inserted] = await tx
           .insert(projects)
           .values({
+            userId: ownerId,
             name: project.name,
             description: project.description,
             status: project.status,
@@ -1002,6 +1072,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
         const [inserted] = await tx
           .insert(tasks)
           .values({
+            userId: ownerId,
             title: task.title,
             description: task.description,
             type: task.type,
@@ -1044,6 +1115,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
       );
       if (!existingSessionKeys.has(sKey)) {
         await tx.insert(studySessions).values({
+          userId: ownerId,
           courseId: mappedCourseId,
           taskId: mappedTaskId,
           startedAt: new Date(session.startedAt),
@@ -1076,6 +1148,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
         const [inserted] = await tx
           .insert(interviewTopics)
           .values({
+            userId: ownerId,
             name: topic.name,
             category: topic.category,
             status: topic.status,
@@ -1127,6 +1200,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
       const cKey = interviewChecklistKey(item.title, item.category);
       if (!existingChecklistKeys.has(cKey)) {
         await tx.insert(interviewChecklist).values({
+          userId: ownerId,
           title: item.title,
           category: item.category,
           isCompleted: item.isCompleted,
@@ -1146,6 +1220,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
       const jKey = jobKey(job.company, job.position, job.appliedAt);
       if (!existingJobKeys.has(jKey)) {
         await tx.insert(jobApplications).values({
+          userId: ownerId,
           company: job.company,
           position: job.position,
           jobUrl: job.jobUrl,
@@ -1186,6 +1261,7 @@ async function mergeRestore(db: AppDb, data: ImportData): Promise<ImportResult> 
       const nKey = noteKey(note.title, mappedRelatedType, mappedRelatedId);
       if (!existingNoteKeys.has(nKey)) {
         await tx.insert(learningNotes).values({
+          userId: ownerId,
           title: note.title,
           contentMarkdown: note.contentMarkdown,
           relatedType: mappedRelatedType,
@@ -1214,7 +1290,7 @@ export function exportRouter(db: AppDb): Router {
   router.get(
     '/export',
     asyncHandler(async (_req, res) => {
-      const payload = await buildExport(db);
+      const payload = await buildExport(db, getOwnerId(res));
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="learning-road-backup-${payload.exportedAt.slice(0, 10)}.json"`,
@@ -1227,7 +1303,7 @@ export function exportRouter(db: AppDb): Router {
     '/import/preview',
     asyncHandler(async (req, res) => {
       const input = parseInput(importSchema, req.body);
-      const preview = await previewMerge(db, input);
+      const preview = await previewMerge(db, input, getOwnerId(res));
       res.json(preview);
     }),
   );
@@ -1235,6 +1311,7 @@ export function exportRouter(db: AppDb): Router {
   router.post(
     '/import',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const rawMode = typeof req.query.mode === 'string' ? req.query.mode : 'replace';
       if (rawMode !== 'replace' && rawMode !== 'merge') {
         throw new AppError(400, 'INVALID_QUERY', 'Chế độ import phải là replace hoặc merge.');
@@ -1243,7 +1320,9 @@ export function exportRouter(db: AppDb): Router {
       const input = parseInput(importSchema, req.body);
       try {
         const result =
-          mode === 'merge' ? await mergeRestore(db, input.data) : await restore(db, input.data);
+          mode === 'merge'
+            ? await mergeRestore(db, input.data, ownerId)
+            : await restore(db, input.data, ownerId);
         res.json({ mode, ...result });
       } catch (error) {
         const code = (error as { code?: string }).code;

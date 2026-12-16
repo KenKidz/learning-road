@@ -4,8 +4,14 @@ import express, { type Express, type RequestHandler } from 'express';
 import cookieParser from 'cookie-parser';
 import type { AppDb } from './db/client';
 import { env } from './env';
+import { asyncHandler } from './lib/async-handler';
 import { errorHandler, notFoundHandler } from './lib/errors';
-import { authRouter, sessionCookieName, verifySessionToken } from './routes/auth';
+import {
+  authRouter,
+  hasRegisteredUsers,
+  resolveSession,
+  sessionCookieName,
+} from './routes/auth';
 import { aiRouter } from './routes/ai';
 import { analyticsRouter } from './routes/analytics';
 import { coursesRouter, topicsRouter } from './routes/courses';
@@ -31,16 +37,24 @@ export function createApp(db: AppDb): Express {
     res.json({ status: 'ok' });
   });
 
-  app.use('/api/auth', authRouter());
+  app.use('/api/auth', authRouter(db));
 
-  const authGuard: RequestHandler = (req, res, next) => {
-    if (!env.authEnabled) return next();
+  const authGuard: RequestHandler = asyncHandler(async (req, res, next) => {
+    const required = env.authEnabled || (await hasRegisteredUsers(db));
+    if (!required) {
+      res.locals.userId = null;
+      return next();
+    }
     const token = req.cookies?.[sessionCookieName()] as string | undefined;
-    if (verifySessionToken(token)) return next();
+    const session = await resolveSession(db, token);
+    if (session.authenticated) {
+      res.locals.userId = session.user?.id ?? null;
+      return next();
+    }
     res.status(401).json({
       error: { code: 'UNAUTHORIZED', message: 'Cần đăng nhập để truy cập dữ liệu.' },
     });
-  };
+  });
   app.use('/api', authGuard);
 
   app.use('/api/dashboard', dashboardRouter(db));

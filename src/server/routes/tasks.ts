@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import {
-
-
+  and,
   between,
   eq,
   gt,
@@ -9,7 +8,6 @@ import {
   inArray,
   lt,
   or,
-
   type SQL,
 } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
@@ -21,6 +19,7 @@ import {
 } from '../../shared/types';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { todayInTimezone, weekBounds } from '../lib/dates';
 import { getSettingsRow } from '../services/settings';
@@ -37,13 +36,22 @@ async function assertTaskRefs(
   db: AppDb,
   courseId: number | null | undefined,
   projectId: number | null | undefined,
+  ownerId: OwnerId,
 ): Promise<void> {
   if (courseId != null) {
-    const rows = await db.select({ id: courses.id }).from(courses).where(eq(courses.id, courseId)).limit(1);
+    const rows = await db
+      .select({ id: courses.id })
+      .from(courses)
+      .where(and(eq(courses.id, courseId), ownerMatch(courses.userId, ownerId)))
+      .limit(1);
     if (rows.length === 0) throw AppError.notFound('Không tìm thấy khóa học được liên kết.');
   }
   if (projectId != null) {
-    const rows = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1);
+    const rows = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), ownerMatch(projects.userId, ownerId)))
+      .limit(1);
     if (rows.length === 0) throw AppError.notFound('Không tìm thấy project được liên kết.');
   }
 }
@@ -63,7 +71,8 @@ export function tasksRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (req, res) => {
-      const settings = await getSettingsRow(db);
+      const ownerId = getOwnerId(res);
+      const settings = await getSettingsRow(db, ownerId);
       const today = todayInTimezone(settings.timezone);
       const scope = optionalQueryString(req.query.scope) ?? 'all';
       const date = queryDate(req.query.date) ?? today;
@@ -107,7 +116,7 @@ export function tasksRouter(db: AppDb): Router {
         else if (to) conditions.push(lt(tasks.plannedDate, to) as SQL);
       }
 
-      const items = await loadTaskDtos(db, conditions);
+      const items = await loadTaskDtos(db, conditions, ownerId);
       if (scope === 'history') {
         items.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
       }
@@ -118,7 +127,12 @@ export function tasksRouter(db: AppDb): Router {
   router.get(
     '/:id',
     asyncHandler(async (req, res) => {
-      const rows = await db.select().from(tasks).where(eq(tasks.id, idParam(req.params.id))).limit(1);
+      const ownerId = getOwnerId(res);
+      const rows = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, idParam(req.params.id)), ownerMatch(tasks.userId, ownerId)))
+        .limit(1);
       const row = rows[0];
       if (!row) throw AppError.notFound('Không tìm thấy task.');
       res.json(serializeTask(row));
@@ -128,9 +142,10 @@ export function tasksRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(taskCreateSchema, req.body);
-      await assertTaskRefs(db, input.relatedCourseId, input.relatedProjectId);
-      const settings = await getSettingsRow(db);
+      await assertTaskRefs(db, input.relatedCourseId, input.relatedProjectId, ownerId);
+      const settings = await getSettingsRow(db, ownerId);
       const today = todayInTimezone(settings.timezone);
 
       const status = input.status ?? 'todo';
@@ -143,6 +158,7 @@ export function tasksRouter(db: AppDb): Router {
       const [row] = await db
         .insert(tasks)
         .values({
+          userId: ownerId,
           title: input.title,
           description: input.description ?? '',
           type: input.type,
@@ -165,12 +181,17 @@ export function tasksRouter(db: AppDb): Router {
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const existingRows = await db.select().from(tasks).where(eq(tasks.id, id)).limit(1);
+      const existingRows = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, id), ownerMatch(tasks.userId, ownerId)))
+        .limit(1);
       const existing = existingRows[0];
       if (!existing) throw AppError.notFound('Không tìm thấy task.');
       const input = parseInput(taskUpdateSchema, req.body);
-      await assertTaskRefs(db, input.relatedCourseId, input.relatedProjectId);
+      await assertTaskRefs(db, input.relatedCourseId, input.relatedProjectId, ownerId);
 
       const finalStatus = input.status ?? existing.status;
       const updates: Partial<typeof tasks.$inferInsert> = { updatedAt: new Date() };
@@ -202,7 +223,11 @@ export function tasksRouter(db: AppDb): Router {
         updates.completedAt = null;
       }
 
-      const [row] = await db.update(tasks).set(updates).where(eq(tasks.id, id)).returning();
+      const [row] = await db
+        .update(tasks)
+        .set(updates)
+        .where(and(eq(tasks.id, id), ownerMatch(tasks.userId, ownerId)))
+        .returning();
       if (!row) throw new Error('Failed to update task');
       res.json(serializeTask(row));
     }),
@@ -211,12 +236,13 @@ export function tasksRouter(db: AppDb): Router {
   router.post(
     '/:id/reschedule',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const input = parseInput(taskRescheduleSchema, req.body);
       const [row] = await db
         .update(tasks)
         .set({ plannedDate: input.plannedDate, updatedAt: new Date() })
-        .where(eq(tasks.id, id))
+        .where(and(eq(tasks.id, id), ownerMatch(tasks.userId, ownerId)))
         .returning();
       if (!row) throw AppError.notFound('Không tìm thấy task.');
       res.json(serializeTask(row));
@@ -226,8 +252,12 @@ export function tasksRouter(db: AppDb): Router {
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const [deleted] = await db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id });
+      const [deleted] = await db
+        .delete(tasks)
+        .where(and(eq(tasks.id, id), ownerMatch(tasks.userId, ownerId)))
+        .returning({ id: tasks.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy task.');
       res.status(204).end();
     }),

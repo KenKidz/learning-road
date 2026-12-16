@@ -55,6 +55,9 @@ const sampleUserSettings: UserSettings = {
 const sampleAuthStatus: AuthStatus = {
   required: false,
   authenticated: true,
+  hasUsers: false,
+  passwordAuthEnabled: false,
+  user: null,
 };
 
 function makeAiSettings(overrides: Partial<AiSettings> = {}): AiSettings {

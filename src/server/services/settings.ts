@@ -3,13 +3,19 @@ import type { AppDb } from '../db/client';
 import { userSettings, type UserSettingsRow } from '../db/schema';
 import type { UserSettings } from '../../shared/types';
 import { iso } from '../lib/dates';
+import { ownerMatch, type OwnerId } from '../lib/owner';
 
-export async function getSettingsRow(db: AppDb): Promise<UserSettingsRow> {
-  const rows = await db.select().from(userSettings).orderBy(asc(userSettings.id)).limit(1);
+export async function getSettingsRow(db: AppDb, ownerId: OwnerId = null): Promise<UserSettingsRow> {
+  const rows = await db
+    .select()
+    .from(userSettings)
+    .where(ownerMatch(userSettings.userId, ownerId))
+    .orderBy(asc(userSettings.id))
+    .limit(1);
   const existing = rows[0];
   if (existing) return existing;
 
-  const [created] = await db.insert(userSettings).values({}).returning();
+  const [created] = await db.insert(userSettings).values({ userId: ownerId }).returning();
   if (!created) throw new Error('Unable to create default settings');
   return created;
 }

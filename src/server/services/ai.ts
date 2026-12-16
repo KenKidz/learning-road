@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   getQuestionByLang,
@@ -10,6 +10,7 @@ import type { AppDb } from '../db/client';
 import { interviewQuestions, interviewTopics } from '../db/schema';
 import { AppError } from '../lib/errors';
 import { addDays, todayInTimezone } from '../lib/dates';
+import { ownerMatch, type OwnerId } from '../lib/owner';
 import {
   PRIORITIES,
   TASK_TYPES,
@@ -263,8 +264,8 @@ export function setAiProviderForTests(provider: AiProvider | null): void {
   activeProvider = provider ?? defaultProvider;
 }
 
-export async function getAiStatus(db: AppDb): Promise<AiStatus> {
-  const config = await resolveAiConfig(db);
+export async function getAiStatus(db: AppDb, ownerId: OwnerId = null): Promise<AiStatus> {
+  const config = await resolveAiConfig(db, ownerId);
   return {
     enabled: config.enabled,
     model: config.model,
@@ -276,8 +277,9 @@ export async function testAiConnection(
   db: AppDb,
   draft?: AiTestRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): Promise<AiTestResponse> {
-  const current = await resolveAiConfig(db);
+  const current = await resolveAiConfig(db, ownerId);
   const config = mergeDraftAiConfig(current, draft);
   assertAiConfigured(config);
 
@@ -342,8 +344,9 @@ const interviewReviewOutputSchema = z.object({
 export async function reviewInterviewAnswer(
   db: AppDb,
   input: AiInterviewReviewRequest,
+  ownerId: OwnerId = null,
 ): Promise<AiInterviewReviewResponse> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
 
   const questionRows = await db
@@ -359,7 +362,7 @@ export async function reviewInterviewAnswer(
   const topicRows = await db
     .select()
     .from(interviewTopics)
-    .where(eq(interviewTopics.id, questionRow.topicId))
+    .where(and(eq(interviewTopics.id, questionRow.topicId), ownerMatch(interviewTopics.userId, ownerId)))
     .limit(1);
   const topicRow = topicRows[0];
   if (!topicRow) {
@@ -374,7 +377,7 @@ export async function reviewInterviewAnswer(
     .from(interviewQuestions)
     .where(eq(interviewQuestions.topicId, topicRow.id));
 
-  const settings = serializeSettings(await getSettingsRow(db));
+  const settings = serializeSettings(await getSettingsRow(db, ownerId));
   const answerLang: InterviewLang =
     input.answerLang ??
     input.locale ??
@@ -454,8 +457,9 @@ export async function translateInterviewQuestion(
   db: AppDb,
   input: AiInterviewTranslateRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): Promise<AiInterviewTranslateResponse> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
 
   const targetLang = input.targetLang;
@@ -476,7 +480,7 @@ export async function translateInterviewQuestion(
   const [topicRow] = await db
     .select()
     .from(interviewTopics)
-    .where(eq(interviewTopics.id, questionRow.topicId))
+    .where(and(eq(interviewTopics.id, questionRow.topicId), ownerMatch(interviewTopics.userId, ownerId)))
     .limit(1);
   if (!topicRow) {
     throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
@@ -507,7 +511,7 @@ export async function translateInterviewQuestion(
     throw new AppError(422, 'VALIDATION_ERROR', 'Phiên bản ngôn ngữ đích đã có đủ nội dung.');
   }
 
-  const settings = serializeSettings(await getSettingsRow(db));
+  const settings = serializeSettings(await getSettingsRow(db, ownerId));
   const targetLangName = targetLang === 'en' ? 'English' : 'Vietnamese';
   const sourceLangName = sourceLang === 'en' ? 'English' : 'Vietnamese';
 
@@ -636,14 +640,15 @@ export async function* streamTranslateInterviewTopic(
   db: AppDb,
   input: AiInterviewTopicTranslateRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): AsyncGenerator<AiInterviewTopicTranslateEvent, void, unknown> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
 
   const [topicRow] = await db
     .select({ id: interviewTopics.id })
     .from(interviewTopics)
-    .where(eq(interviewTopics.id, input.topicId))
+    .where(and(eq(interviewTopics.id, input.topicId), ownerMatch(interviewTopics.userId, ownerId)))
     .limit(1);
   if (!topicRow) {
     throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
@@ -694,6 +699,7 @@ export async function* streamTranslateInterviewTopic(
           overwrite,
         },
         signal,
+        ownerId,
       );
       if (result.question) {
         translated += 1;
@@ -735,6 +741,7 @@ export async function translateInterviewTopic(
   db: AppDb,
   input: AiInterviewTopicTranslateRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): Promise<AiInterviewTopicTranslateResponse> {
   let translated = 0;
   let failed = 0;
@@ -743,7 +750,7 @@ export async function translateInterviewTopic(
   const questions: InterviewQuestion[] = [];
   const errors: { questionId: number; message: string }[] = [];
 
-  for await (const event of streamTranslateInterviewTopic(db, input, signal)) {
+  for await (const event of streamTranslateInterviewTopic(db, input, signal, ownerId)) {
     if (event.type === 'start') {
       skipped = event.skipped;
       remaining = event.remaining;
@@ -792,16 +799,20 @@ const studyPlanOutputSchema = z.object({
 export async function generateStudyPlan(
   db: AppDb,
   input: AiStudyPlanRequest,
+  ownerId: OwnerId = null,
 ): Promise<AiStudyPlanResponse> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
 
-  const settings = serializeSettings(await getSettingsRow(db));
+  const settings = serializeSettings(await getSettingsRow(db, ownerId));
   const today = todayInTimezone(settings.timezone);
   const startDate = input.startDate ?? today;
   const days = Math.min(Math.max(input.days ?? 3, 1), 7);
 
-  const [courseBundles, allTasks] = await Promise.all([loadCourses(db), loadTaskDtos(db)]);
+  const [courseBundles, allTasks] = await Promise.all([
+    loadCourses(db, undefined, ownerId),
+    loadTaskDtos(db, [], ownerId),
+  ]);
   const courseSummaries = toCourseSummaries(courseBundles);
   const courseById = new Map(courseSummaries.map((course) => [course.id, course]));
 
@@ -922,8 +933,12 @@ export async function generateStudyPlan(
 async function buildCoachingMessages(
   db: AppDb,
   input: AiWeeklyCoachRequest,
+  ownerId: OwnerId = null,
 ): Promise<AiChatMessage[]> {
-  const [dashboard, courseBundles] = await Promise.all([buildDashboard(db), loadCourses(db)]);
+  const [dashboard, courseBundles] = await Promise.all([
+    buildDashboard(db, ownerId),
+    loadCourses(db, undefined, ownerId),
+  ]);
   const activeCourses = courseBundles
     .filter((bundle) => bundle.course.status === 'in_progress')
     .map((bundle) => ({
@@ -996,10 +1011,11 @@ export async function generateWeeklyCoaching(
   db: AppDb,
   input: AiWeeklyCoachRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): Promise<AiWeeklyCoachResponse> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
-  const messages = await buildCoachingMessages(db, input);
+  const messages = await buildCoachingMessages(db, input, ownerId);
   const markdown = await activeProvider.complete({
     config,
     messages,
@@ -1017,10 +1033,11 @@ export async function* streamWeeklyCoaching(
   db: AppDb,
   input: AiWeeklyCoachRequest,
   signal?: AbortSignal,
+  ownerId: OwnerId = null,
 ): AsyncGenerator<string, void, unknown> {
-  const config = await resolveAiConfig(db);
+  const config = await resolveAiConfig(db, ownerId);
   assertAiConfigured(config);
-  const messages = await buildCoachingMessages(db, input);
+  const messages = await buildCoachingMessages(db, input, ownerId);
   for await (const chunk of activeProvider.stream({
     config,
     messages,

@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
   splitSingleLangFields,
   type BilingualInterviewFields,
@@ -35,7 +35,7 @@ export interface SeedResult {
 type Tx = Parameters<Parameters<AppDb['transaction']>[0]>[0];
 
 async function upsertSeedCourses(tx: Tx): Promise<void> {
-  const existingCourses = await tx.select().from(courses);
+  const existingCourses = await tx.select().from(courses).where(isNull(courses.userId));
   const byTitle = new Map(existingCourses.map((course) => [course.title, course]));
 
   let order = 10;
@@ -47,6 +47,7 @@ async function upsertSeedCourses(tx: Tx): Promise<void> {
       const [inserted] = await tx
         .insert(courses)
         .values({
+          userId: null,
           title: course.title,
           category: course.category,
           priority: course.priority,
@@ -112,6 +113,7 @@ async function upsertSeedCourses(tx: Tx): Promise<void> {
     const description = `Quyết định: ${course.decision}. Lý do/điều kiện: ${course.reason}`;
     if (!existing) {
       await tx.insert(courses).values({
+        userId: null,
         title: course.title,
         category: 'C',
         priority: 'low',
@@ -138,7 +140,7 @@ async function upsertSeedCourses(tx: Tx): Promise<void> {
 }
 
 async function upsertSeedProject(tx: Tx): Promise<void> {
-  const existingProjects = await tx.select().from(projects);
+  const existingProjects = await tx.select().from(projects).where(isNull(projects.userId));
   const existing = existingProjects.find((p) => p.name === seedProject.name) ?? existingProjects[0];
 
   let projectId: number;
@@ -146,6 +148,7 @@ async function upsertSeedProject(tx: Tx): Promise<void> {
     const [inserted] = await tx
       .insert(projects)
       .values({
+        userId: null,
         name: seedProject.name,
         description: seedProject.description,
         status: 'planned',
@@ -229,7 +232,10 @@ function matchesAnyQuestionKey(
 }
 
 async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promise<void> {
-  const existingTopics = await tx.select().from(interviewTopics);
+  const existingTopics = await tx
+    .select()
+    .from(interviewTopics)
+    .where(isNull(interviewTopics.userId));
   const byName = new Map(existingTopics.map((topic) => [topic.name, topic]));
   const topicIdByName = new Map<string, number>();
 
@@ -242,6 +248,7 @@ async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promis
       const [inserted] = await tx
         .insert(interviewTopics)
         .values({
+          userId: null,
           name: topic.name,
           category: topic.category,
           status: 'not_reviewed',
@@ -277,7 +284,13 @@ async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promis
     topicOrder += 10;
   }
 
-  const allExistingQuestions = await tx.select().from(interviewQuestions);
+  const systemTopicIds = Array.from(topicIdByName.values());
+  const allExistingQuestions = systemTopicIds.length
+    ? await tx
+        .select()
+        .from(interviewQuestions)
+        .where(inArray(interviewQuestions.topicId, systemTopicIds))
+    : [];
 
   for (const topic of seedInterviewTopics) {
     const topicId = topicIdByName.get(topic.name);
@@ -401,18 +414,24 @@ async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promis
     }
   }
 
-  const existingChecklist = await tx.select().from(interviewChecklist);
+  const existingChecklist = await tx
+    .select()
+    .from(interviewChecklist)
+    .where(isNull(interviewChecklist.userId));
   const hasChecklistProgress = existingChecklist.some(
     (item) => item.isCompleted || item.notes.trim().length > 0 || !item.isSeeded,
   );
 
   if (existingChecklist.length === 0 || !hasChecklistProgress) {
     if (existingChecklist.length > 0) {
-      await tx.delete(interviewChecklist).where(and(eq(interviewChecklist.isSeeded, true)));
+      await tx
+        .delete(interviewChecklist)
+        .where(and(eq(interviewChecklist.isSeeded, true), isNull(interviewChecklist.userId)));
     }
     let itemOrder = 10;
     for (const item of seedInterviewChecklist) {
       await tx.insert(interviewChecklist).values({
+        userId: null,
         title: item.title,
         category: item.category,
         isCompleted: false,
@@ -428,6 +447,7 @@ async function upsertSeedInterviews(tx: Tx, previousSeedVersion: number): Promis
     for (const item of seedInterviewChecklist) {
       if (!existingTitles.has(item.title)) {
         await tx.insert(interviewChecklist).values({
+          userId: null,
           title: item.title,
           category: item.category,
           isCompleted: false,
@@ -454,9 +474,13 @@ export async function seedDatabase(db: AppDb): Promise<SeedResult> {
   const previousSeedVersion = Number.parseInt(marker[0]?.value ?? '0', 10) || 0;
 
   await db.transaction(async (tx) => {
-    const existingSettings = await tx.select({ id: userSettings.id }).from(userSettings).limit(1);
+    const existingSettings = await tx
+      .select({ id: userSettings.id })
+      .from(userSettings)
+      .where(isNull(userSettings.userId))
+      .limit(1);
     if (existingSettings.length === 0) {
-      await tx.insert(userSettings).values({});
+      await tx.insert(userSettings).values({ userId: null });
     }
 
     await upsertSeedCourses(tx);

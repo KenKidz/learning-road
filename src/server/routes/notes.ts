@@ -11,6 +11,7 @@ import {
 import { NOTE_RELATED_TYPES, type NoteRelatedType } from '../../shared/types';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { serializeLearningNote } from '../services/serializers';
 import { noteCreateSchema, noteUpdateSchema } from './schemas';
@@ -20,6 +21,7 @@ async function assertRelatedExists(
   db: AppDb,
   relatedType: NoteRelatedType,
   relatedId: number | null,
+  ownerId: OwnerId,
 ): Promise<void> {
   if (relatedType === 'general') return;
   if (relatedId === null) {
@@ -32,7 +34,11 @@ async function assertRelatedExists(
     interview_topic: interviewTopics,
   } as const;
   const table = map[relatedType];
-  const rows = await db.select({ id: table.id }).from(table).where(eq(table.id, relatedId)).limit(1);
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.id, relatedId), ownerMatch(table.userId, ownerId)))
+    .limit(1);
   if (rows.length === 0) {
     throw new AppError(422, 'VALIDATION_ERROR', 'Đối tượng liên kết không tồn tại.');
   }
@@ -44,11 +50,12 @@ export function notesRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const relatedType = optionalQueryString(req.query.relatedType);
       const relatedId = optionalQueryInt(req.query.relatedId);
       const q = optionalQueryString(req.query.q);
 
-      const conditions: SQL[] = [];
+      const conditions: SQL[] = [ownerMatch(learningNotes.userId, ownerId)];
       if (relatedType && (NOTE_RELATED_TYPES as readonly string[]).includes(relatedType)) {
         conditions.push(eq(learningNotes.relatedType, relatedType as NoteRelatedType));
       }
@@ -62,8 +69,11 @@ export function notesRouter(db: AppDb): Router {
         );
       }
 
-      const query = db.select().from(learningNotes).orderBy(desc(learningNotes.updatedAt));
-      const rows = conditions.length ? await query.where(and(...conditions)) : await query;
+      const rows = await db
+        .select()
+        .from(learningNotes)
+        .where(and(...conditions))
+        .orderBy(desc(learningNotes.updatedAt));
       res.json({ notes: rows.map(serializeLearningNote) });
     }),
   );
@@ -71,14 +81,16 @@ export function notesRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(noteCreateSchema, req.body);
       const relatedType = input.relatedType ?? 'general';
       const relatedId = input.relatedId ?? null;
-      await assertRelatedExists(db, relatedType, relatedId);
+      await assertRelatedExists(db, relatedType, relatedId, ownerId);
 
       const [row] = await db
         .insert(learningNotes)
         .values({
+          userId: ownerId,
           title: input.title,
           contentMarkdown: input.contentMarkdown ?? '',
           relatedType,
@@ -93,11 +105,12 @@ export function notesRouter(db: AppDb): Router {
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const existingRows = await db
         .select()
         .from(learningNotes)
-        .where(eq(learningNotes.id, id))
+        .where(and(eq(learningNotes.id, id), ownerMatch(learningNotes.userId, ownerId)))
         .limit(1);
       const existing = existingRows[0];
       if (!existing) throw AppError.notFound('Không tìm thấy ghi chú.');
@@ -106,7 +119,7 @@ export function notesRouter(db: AppDb): Router {
       const relatedType = input.relatedType ?? existing.relatedType;
       const relatedId = input.relatedId !== undefined ? input.relatedId : existing.relatedId;
       if (input.relatedType !== undefined || input.relatedId !== undefined) {
-        await assertRelatedExists(db, relatedType, relatedId ?? null);
+        await assertRelatedExists(db, relatedType, relatedId ?? null, ownerId);
       }
 
       const updates: Partial<typeof learningNotes.$inferInsert> = { updatedAt: new Date() };
@@ -118,7 +131,7 @@ export function notesRouter(db: AppDb): Router {
       const [row] = await db
         .update(learningNotes)
         .set(updates)
-        .where(eq(learningNotes.id, id))
+        .where(and(eq(learningNotes.id, id), ownerMatch(learningNotes.userId, ownerId)))
         .returning();
       if (!row) throw new Error('Failed to update note');
       res.json(serializeLearningNote(row));
@@ -128,10 +141,11 @@ export function notesRouter(db: AppDb): Router {
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const [deleted] = await db
         .delete(learningNotes)
-        .where(eq(learningNotes.id, id))
+        .where(and(eq(learningNotes.id, id), ownerMatch(learningNotes.userId, ownerId)))
         .returning({ id: learningNotes.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy ghi chú.');
       res.status(204).end();

@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import { userSettings } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
+import { getOwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { getSettingsRow, serializeSettings } from '../services/settings';
 import { settingsUpdateSchema } from './schemas';
@@ -13,7 +14,7 @@ export function settingsRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (_req, res) => {
-      const row = await getSettingsRow(db);
+      const row = await getSettingsRow(db, getOwnerId(res));
       res.json(serializeSettings(row));
     }),
   );
@@ -21,7 +22,7 @@ export function settingsRouter(db: AppDb): Router {
   router.patch(
     '/',
     asyncHandler(async (req, res) => {
-      const existing = await getSettingsRow(db);
+      const existing = await getSettingsRow(db, getOwnerId(res));
       const input = parseInput(settingsUpdateSchema, req.body);
       const updates: Partial<typeof userSettings.$inferInsert> = { updatedAt: new Date() };
       if (input.timezone !== undefined) updates.timezone = input.timezone;

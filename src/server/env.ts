@@ -2,13 +2,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import 'dotenv/config';
 
-function optionalSecret(): string {
+function optionalSecret(warnIfUnset: boolean): string {
   const provided = process.env.SESSION_SECRET?.trim();
   if (provided) return provided;
   const generated = crypto.randomBytes(32).toString('hex');
-  console.warn(
-    '[auth] SESSION_SECRET is not set. A random secret was generated for this process; sessions will not survive a restart.',
-  );
+  if (warnIfUnset) {
+    console.warn(
+      '[auth] SESSION_SECRET is not set. A random secret was generated for this process; sessions will not survive a restart.',
+    );
+  }
   return generated;
 }
 
@@ -48,7 +50,7 @@ export const env = {
   webDistDir: path.resolve(process.env.WEB_DIST_DIR ?? './dist/web'),
   trustProxy: resolveTrustProxy(process.env.TRUST_PROXY, nodeEnv),
   appPassword,
-  sessionSecret: appPassword ? optionalSecret() : crypto.randomBytes(32).toString('hex'),
+  sessionSecret: optionalSecret(Boolean(appPassword) || nodeEnv === 'production'),
   get isProduction(): boolean {
     return this.nodeEnv === 'production';
   },

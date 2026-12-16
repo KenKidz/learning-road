@@ -1,0 +1,25 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "model": "opencode-go/gemini-4-argon",
+  "subagent_model": "opencode-go/deepseek-v4.1-flash",
+  "instructions": [
+    ".kilo/rules/*.md"
+  ],
+  "agent": {
+    "plan": {
+      "model": "opencode-go/gemini-4-argon"
+    },
+    "code": {
+      "model": "opencode-go/gemini-4-argon"
+    },
+    "debug": {
+      "model": "opencode-go/gemini-4-argon"
+    },
+    "explore": {
+      "model": "opencode-go/deepseek-v4.1-flash"
+    },
+    "general": {
+      "model": "opencode-go/deepseek-v4.1-flash"
+    }
+  }
+}

@@ -15,6 +15,20 @@
       "when": 1795950000000,
       "tag": "0001_bilingual_interview_questions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797411555131,
+      "tag": "0002_add_users",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797413504166,
+      "tag": "0003_user_scoping",
+      "breakpoints": true
     }
   ]
 }

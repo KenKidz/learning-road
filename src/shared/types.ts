@@ -341,9 +341,18 @@ export interface NotesResponse {
   notes: LearningNote[];
 }
 
+export interface AuthUser {
+  id: number;
+  email: string;
+  name: string;
+}
+
 export interface AuthStatus {
   required: boolean;
   authenticated: boolean;
+  hasUsers: boolean;
+  passwordAuthEnabled: boolean;
+  user: AuthUser | null;
 }
 
 export interface ExportPayload {

@@ -1,4 +1,4 @@
-import { count } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import {
   interviewQuestions,
@@ -18,6 +18,7 @@ import type {
   Task,
 } from '../../shared/types';
 import { dateInTimezone, todayInTimezone, weekBounds } from '../lib/dates';
+import { ownerMatch, type OwnerId } from '../lib/owner';
 import { getSettingsRow, serializeSettings } from './settings';
 import { loadCourses, toCourseSummaries } from './courses';
 import { loadTaskDtos, loadSessionDtos, priorityRank } from './tasks';
@@ -46,18 +47,22 @@ function initJobCounts(): Record<JobStatus, number> {
   };
 }
 
-export async function buildDashboard(db: AppDb): Promise<DashboardData> {
-  const settingsRow = await getSettingsRow(db);
+export async function buildDashboard(db: AppDb, ownerId: OwnerId = null): Promise<DashboardData> {
+  const settingsRow = await getSettingsRow(db, ownerId);
   const settings = serializeSettings(settingsRow);
   const today = todayInTimezone(settings.timezone);
   const { weekStart, weekEnd } = weekBounds(today);
 
   const [courseBundles, taskDtos, sessionDtos, projectRows, featureRows] = await Promise.all([
-    loadCourses(db),
-    loadTaskDtos(db),
-    loadSessionDtos(db),
-    db.select().from(projects),
-    db.select().from(projectFeatures),
+    loadCourses(db, undefined, ownerId),
+    loadTaskDtos(db, [], ownerId),
+    loadSessionDtos(db, [], ownerId),
+    db.select().from(projects).where(ownerMatch(projects.userId, ownerId)),
+    db
+      .select({ status: projectFeatures.status })
+      .from(projectFeatures)
+      .innerJoin(projects, eq(projectFeatures.projectId, projects.id))
+      .where(ownerMatch(projects.userId, ownerId)),
   ]);
 
   const courseSummaries = toCourseSummaries(courseBundles);
@@ -189,16 +194,18 @@ export async function buildDashboard(db: AppDb): Promise<DashboardData> {
     : 0;
 
   const [topicRows, questionRows, jobRows, noteCountRows] = await Promise.all([
-    db.select().from(interviewTopics),
+    db.select().from(interviewTopics).where(ownerMatch(interviewTopics.userId, ownerId)),
     db
       .select({
         id: interviewQuestions.id,
         confidenceLevel: interviewQuestions.confidenceLevel,
         lastReviewedAt: interviewQuestions.lastReviewedAt,
       })
-      .from(interviewQuestions),
-    db.select().from(jobApplications),
-    db.select({ value: count() }).from(learningNotes),
+      .from(interviewQuestions)
+      .innerJoin(interviewTopics, eq(interviewQuestions.topicId, interviewTopics.id))
+      .where(ownerMatch(interviewTopics.userId, ownerId)),
+    db.select().from(jobApplications).where(ownerMatch(jobApplications.userId, ownerId)),
+    db.select({ value: count() }).from(learningNotes).where(ownerMatch(learningNotes.userId, ownerId)),
   ]);
 
   const reviewedThisWeek = topicRows.filter((topic) => {

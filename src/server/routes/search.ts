@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { asc, desc, ilike, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import {
   courses,
@@ -13,6 +13,7 @@ import {
 } from '../db/schema';
 import type { SearchResponse, SearchResultItem } from '../../shared/types';
 import { asyncHandler } from '../lib/async-handler';
+import { getOwnerId, ownerMatch } from '../lib/owner';
 import { optionalQueryInt, optionalQueryString } from './helpers';
 
 export function searchRouter(db: AppDb): Router {
@@ -40,6 +41,7 @@ export function searchRouter(db: AppDb): Router {
         return;
       }
 
+      const ownerId = getOwnerId(res);
       const pattern = `%${q}%`;
 
       const [
@@ -55,34 +57,46 @@ export function searchRouter(db: AppDb): Router {
         db
           .select()
           .from(courses)
-          .where(or(ilike(courses.title, pattern), ilike(courses.description, pattern)))
+          .where(and(ownerMatch(courses.userId, ownerId), or(ilike(courses.title, pattern), ilike(courses.description, pattern))))
           .orderBy(asc(courses.category), asc(courses.sortOrder))
           .limit(limit),
         db
           .select()
           .from(tasks)
-          .where(or(ilike(tasks.title, pattern), ilike(tasks.description, pattern)))
+          .where(and(ownerMatch(tasks.userId, ownerId), or(ilike(tasks.title, pattern), ilike(tasks.description, pattern))))
           .orderBy(desc(tasks.updatedAt))
           .limit(limit),
         db
           .select()
           .from(learningNotes)
           .where(
-            or(ilike(learningNotes.title, pattern), ilike(learningNotes.contentMarkdown, pattern)),
+            and(
+              ownerMatch(learningNotes.userId, ownerId),
+              or(ilike(learningNotes.title, pattern), ilike(learningNotes.contentMarkdown, pattern)),
+            ),
           )
           .orderBy(desc(learningNotes.updatedAt))
           .limit(limit),
         db
           .select()
           .from(projects)
-          .where(or(ilike(projects.name, pattern), ilike(projects.description, pattern)))
+          .where(and(ownerMatch(projects.userId, ownerId), or(ilike(projects.name, pattern), ilike(projects.description, pattern))))
           .orderBy(asc(projects.sortOrder))
           .limit(limit),
         db
-          .select()
+          .select({
+            id: projectFeatures.id,
+            title: projectFeatures.title,
+            description: projectFeatures.description,
+            status: projectFeatures.status,
+          })
           .from(projectFeatures)
+          .innerJoin(projects, eq(projectFeatures.projectId, projects.id))
           .where(
-            or(ilike(projectFeatures.title, pattern), ilike(projectFeatures.description, pattern)),
+            and(
+              ownerMatch(projects.userId, ownerId),
+              or(ilike(projectFeatures.title, pattern), ilike(projectFeatures.description, pattern)),
+            ),
           )
           .orderBy(asc(projectFeatures.sortOrder))
           .limit(limit),
@@ -90,23 +104,38 @@ export function searchRouter(db: AppDb): Router {
           .select()
           .from(interviewTopics)
           .where(
-            or(
-              ilike(interviewTopics.name, pattern),
-              ilike(interviewTopics.category, pattern),
-              ilike(interviewTopics.notes, pattern),
+            and(
+              ownerMatch(interviewTopics.userId, ownerId),
+              or(
+                ilike(interviewTopics.name, pattern),
+                ilike(interviewTopics.category, pattern),
+                ilike(interviewTopics.notes, pattern),
+              ),
             ),
           )
           .orderBy(asc(interviewTopics.sortOrder))
           .limit(limit),
         db
-          .select()
+          .select({
+            id: interviewQuestions.id,
+            topicId: interviewQuestions.topicId,
+            questionVi: interviewQuestions.questionVi,
+            questionEn: interviewQuestions.questionEn,
+            answerVi: interviewQuestions.answerVi,
+            answerEn: interviewQuestions.answerEn,
+            confidenceLevel: interviewQuestions.confidenceLevel,
+          })
           .from(interviewQuestions)
+          .innerJoin(interviewTopics, eq(interviewQuestions.topicId, interviewTopics.id))
           .where(
-            or(
-              ilike(interviewQuestions.questionVi, pattern),
-              ilike(interviewQuestions.questionEn, pattern),
-              ilike(interviewQuestions.answerVi, pattern),
-              ilike(interviewQuestions.answerEn, pattern),
+            and(
+              ownerMatch(interviewTopics.userId, ownerId),
+              or(
+                ilike(interviewQuestions.questionVi, pattern),
+                ilike(interviewQuestions.questionEn, pattern),
+                ilike(interviewQuestions.answerVi, pattern),
+                ilike(interviewQuestions.answerEn, pattern),
+              ),
             ),
           )
           .orderBy(desc(interviewQuestions.updatedAt))
@@ -115,10 +144,13 @@ export function searchRouter(db: AppDb): Router {
           .select()
           .from(jobApplications)
           .where(
-            or(
-              ilike(jobApplications.company, pattern),
-              ilike(jobApplications.position, pattern),
-              ilike(jobApplications.notes, pattern),
+            and(
+              ownerMatch(jobApplications.userId, ownerId),
+              or(
+                ilike(jobApplications.company, pattern),
+                ilike(jobApplications.position, pattern),
+                ilike(jobApplications.notes, pattern),
+              ),
             ),
           )
           .orderBy(desc(jobApplications.updatedAt))

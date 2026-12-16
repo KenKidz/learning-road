@@ -1,10 +1,11 @@
 import { Router } from 'express';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import { jobApplications } from '../db/schema';
 import { JOB_STATUSES, type JobStatus } from '../../shared/types';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { serializeJobApplication } from '../services/serializers';
 import { jobCreateSchema, jobUpdateSchema } from './schemas';
@@ -25,8 +26,13 @@ export function jobsRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const status = optionalQueryString(req.query.status);
-      const rows = await db.select().from(jobApplications).orderBy(asc(jobApplications.createdAt));
+      const rows = await db
+        .select()
+        .from(jobApplications)
+        .where(ownerMatch(jobApplications.userId, ownerId))
+        .orderBy(asc(jobApplications.createdAt));
       const filtered =
         status && (JOB_STATUSES as readonly string[]).includes(status)
           ? rows.filter((row) => row.status === status)
@@ -42,10 +48,12 @@ export function jobsRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(jobCreateSchema, req.body);
       const [row] = await db
         .insert(jobApplications)
         .values({
+          userId: ownerId,
           company: input.company,
           position: input.position,
           jobUrl: input.jobUrl,
@@ -65,6 +73,7 @@ export function jobsRouter(db: AppDb): Router {
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const input = parseInput(jobUpdateSchema, req.body);
       const updates: Partial<typeof jobApplications.$inferInsert> = { updatedAt: new Date() };
@@ -81,7 +90,7 @@ export function jobsRouter(db: AppDb): Router {
       const [row] = await db
         .update(jobApplications)
         .set(updates)
-        .where(eq(jobApplications.id, id))
+        .where(and(eq(jobApplications.id, id), ownerMatch(jobApplications.userId, ownerId)))
         .returning();
       if (!row) throw AppError.notFound('Không tìm thấy hồ sơ ứng tuyển.');
       res.json(serializeJobApplication(row));
@@ -91,10 +100,11 @@ export function jobsRouter(db: AppDb): Router {
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const [deleted] = await db
         .delete(jobApplications)
-        .where(eq(jobApplications.id, id))
+        .where(and(eq(jobApplications.id, id), ownerMatch(jobApplications.userId, ownerId)))
         .returning({ id: jobApplications.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy hồ sơ ứng tuyển.');
       res.status(204).end();

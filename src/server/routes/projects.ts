@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import { projectFeatures, projects } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { serializeFeature, serializeProject } from '../services/serializers';
 import {
@@ -14,9 +15,23 @@ import {
 } from './schemas';
 import { idParam, toDate } from './helpers';
 
-async function assertProjectExists(db: AppDb, id: number): Promise<void> {
-  const rows = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, id)).limit(1);
+async function assertProjectExists(db: AppDb, id: number, ownerId: OwnerId): Promise<void> {
+  const rows = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, id), ownerMatch(projects.userId, ownerId)))
+    .limit(1);
   if (rows.length === 0) throw AppError.notFound('Không tìm thấy project.');
+}
+
+async function assertFeatureOwned(db: AppDb, featureId: number, ownerId: OwnerId): Promise<void> {
+  const rows = await db
+    .select({ id: projectFeatures.id })
+    .from(projectFeatures)
+    .innerJoin(projects, eq(projectFeatures.projectId, projects.id))
+    .where(and(eq(projectFeatures.id, featureId), ownerMatch(projects.userId, ownerId)))
+    .limit(1);
+  if (rows.length === 0) throw AppError.notFound('Không tìm thấy feature.');
 }
 
 export function projectsRouter(db: AppDb): Router {
@@ -25,14 +40,20 @@ export function projectsRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (_req, res) => {
+      const ownerId = getOwnerId(res);
       const projectRows = await db
         .select()
         .from(projects)
+        .where(ownerMatch(projects.userId, ownerId))
         .orderBy(asc(projects.sortOrder), asc(projects.id));
-      const featureRows = await db
-        .select()
-        .from(projectFeatures)
-        .orderBy(asc(projectFeatures.sortOrder), asc(projectFeatures.id));
+      const projectIds = projectRows.map((p) => p.id);
+      const featureRows = projectIds.length
+        ? await db
+            .select()
+            .from(projectFeatures)
+            .where(inArray(projectFeatures.projectId, projectIds))
+            .orderBy(asc(projectFeatures.sortOrder), asc(projectFeatures.id))
+        : [];
       res.json({
         projects: projectRows.map((project) =>
           serializeProject(
@@ -47,6 +68,7 @@ export function projectsRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(projectCreateSchema, req.body);
       const status = input.status ?? 'planned';
       const completedAt =
@@ -54,6 +76,7 @@ export function projectsRouter(db: AppDb): Router {
       const [row] = await db
         .insert(projects)
         .values({
+          userId: ownerId,
           name: input.name,
           description: input.description,
           status,
@@ -72,8 +95,13 @@ export function projectsRouter(db: AppDb): Router {
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const existingRows = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
+      const existingRows = await db
+        .select()
+        .from(projects)
+        .where(and(eq(projects.id, id), ownerMatch(projects.userId, ownerId)))
+        .limit(1);
       const existing = existingRows[0];
       if (!existing) throw AppError.notFound('Không tìm thấy project.');
       const input = parseInput(projectUpdateSchema, req.body);
@@ -100,7 +128,11 @@ export function projectsRouter(db: AppDb): Router {
         updates.completedAt = null;
       }
 
-      const [row] = await db.update(projects).set(updates).where(eq(projects.id, id)).returning();
+      const [row] = await db
+        .update(projects)
+        .set(updates)
+        .where(and(eq(projects.id, id), ownerMatch(projects.userId, ownerId)))
+        .returning();
       if (!row) throw new Error('Failed to update project');
       const featureRows = await db
         .select()
@@ -114,8 +146,12 @@ export function projectsRouter(db: AppDb): Router {
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const [deleted] = await db.delete(projects).where(eq(projects.id, id)).returning({ id: projects.id });
+      const [deleted] = await db
+        .delete(projects)
+        .where(and(eq(projects.id, id), ownerMatch(projects.userId, ownerId)))
+        .returning({ id: projects.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy project.');
       res.status(204).end();
     }),
@@ -125,7 +161,7 @@ export function projectsRouter(db: AppDb): Router {
     '/:id/features',
     asyncHandler(async (req, res) => {
       const projectId = idParam(req.params.id);
-      await assertProjectExists(db, projectId);
+      await assertProjectExists(db, projectId, getOwnerId(res));
       const input = parseInput(featureCreateSchema, req.body);
       const [row] = await db
         .insert(projectFeatures)
@@ -156,6 +192,7 @@ export function featuresRouter(db: AppDb): Router {
     '/:id',
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
+      await assertFeatureOwned(db, id, getOwnerId(res));
       const input = parseInput(featureUpdateSchema, req.body);
       const updates: Partial<typeof projectFeatures.$inferInsert> = { updatedAt: new Date() };
       if (input.title !== undefined) updates.title = input.title;
@@ -181,6 +218,7 @@ export function featuresRouter(db: AppDb): Router {
     '/:id',
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
+      await assertFeatureOwned(db, id, getOwnerId(res));
       const [deleted] = await db
         .delete(projectFeatures)
         .where(eq(projectFeatures.id, id))

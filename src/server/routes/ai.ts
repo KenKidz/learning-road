@@ -1,11 +1,12 @@
 import { Router, type Request } from 'express';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { INTERVIEW_LANGS } from '../../shared/types';
 import type { AppDb } from '../db/client';
 import { interviewTopics } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import {
   AI_HEADER_NAME_PATTERN,
@@ -201,14 +202,14 @@ export function aiRouter(db: AppDb): Router {
   router.get(
     '/status',
     asyncHandler(async (_req, res) => {
-      res.json(await getAiStatus(db));
+      res.json(await getAiStatus(db, getOwnerId(res)));
     }),
   );
 
   router.get(
     '/settings',
     asyncHandler(async (_req, res) => {
-      res.json(await getAiSettings(db));
+      res.json(await getAiSettings(db, getOwnerId(res)));
     }),
   );
 
@@ -216,14 +217,14 @@ export function aiRouter(db: AppDb): Router {
     '/settings',
     asyncHandler(async (req, res) => {
       const input = parseInput(aiSettingsUpdateSchema, req.body);
-      res.json(await updateAiSettings(db, input));
+      res.json(await updateAiSettings(db, input, getOwnerId(res)));
     }),
   );
 
   router.delete(
     '/settings',
     asyncHandler(async (_req, res) => {
-      res.json(await resetAiSettings(db));
+      res.json(await resetAiSettings(db, getOwnerId(res)));
     }),
   );
 
@@ -238,7 +239,7 @@ export function aiRouter(db: AppDb): Router {
           abortController.abort();
         }
       });
-      const result = await testAiConnection(db, input, abortController.signal);
+      const result = await testAiConnection(db, input, abortController.signal, getOwnerId(res));
       res.json(result);
     }),
   );
@@ -248,7 +249,7 @@ export function aiRouter(db: AppDb): Router {
     asyncHandler(async (req, res) => {
       checkAiRateLimit(req);
       const input = parseInput(interviewReviewRequestSchema, req.body);
-      const result = await reviewInterviewAnswer(db, input);
+      const result = await reviewInterviewAnswer(db, input, getOwnerId(res));
       res.json(result);
     }),
   );
@@ -264,7 +265,12 @@ export function aiRouter(db: AppDb): Router {
           abortController.abort();
         }
       });
-      const result = await translateInterviewQuestion(db, input, abortController.signal);
+      const result = await translateInterviewQuestion(
+        db,
+        input,
+        abortController.signal,
+        getOwnerId(res),
+      );
       res.json(result);
     }),
   );
@@ -272,6 +278,7 @@ export function aiRouter(db: AppDb): Router {
   router.post(
     '/interview-translate-topic',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const key = clientKey(req);
       if (activeTopicTranslateClients.has(key)) {
         throw new AppError(
@@ -284,13 +291,13 @@ export function aiRouter(db: AppDb): Router {
       checkAiRateLimit(req);
       const input = parseInput(interviewTopicTranslateRequestSchema, req.body);
 
-      const config = await resolveAiConfig(db);
+      const config = await resolveAiConfig(db, ownerId);
       assertAiConfigured(config);
 
       const [topicRow] = await db
         .select({ id: interviewTopics.id })
         .from(interviewTopics)
-        .where(eq(interviewTopics.id, input.topicId))
+        .where(and(eq(interviewTopics.id, input.topicId), ownerMatch(interviewTopics.userId, ownerId)))
         .limit(1);
       if (!topicRow) {
         throw AppError.notFound('Không tìm thấy chủ đề phỏng vấn.');
@@ -311,7 +318,12 @@ export function aiRouter(db: AppDb): Router {
       activeTopicTranslateClients.add(key);
       try {
         if (!wantsStream) {
-          const result = await translateInterviewTopic(db, input, abortController.signal);
+          const result = await translateInterviewTopic(
+            db,
+            input,
+            abortController.signal,
+            ownerId,
+          );
           res.json(result);
           return;
         }
@@ -326,6 +338,7 @@ export function aiRouter(db: AppDb): Router {
             db,
             input,
             abortController.signal,
+            ownerId,
           )) {
             if (abortController.signal.aborted) break;
             res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -351,7 +364,7 @@ export function aiRouter(db: AppDb): Router {
     asyncHandler(async (req, res) => {
       checkAiRateLimit(req);
       const input = parseInput(studyPlanRequestSchema, req.body);
-      const result = await generateStudyPlan(db, input);
+      const result = await generateStudyPlan(db, input, getOwnerId(res));
       res.json(result);
     }),
   );
@@ -359,10 +372,11 @@ export function aiRouter(db: AppDb): Router {
   router.post(
     '/weekly-coaching',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       checkAiRateLimit(req);
       const input = parseInput(weeklyCoachRequestSchema, req.body ?? {});
 
-      const config = await resolveAiConfig(db);
+      const config = await resolveAiConfig(db, ownerId);
       assertAiConfigured(config);
 
       const abortController = new AbortController();
@@ -378,7 +392,7 @@ export function aiRouter(db: AppDb): Router {
           (req.headers.accept?.includes('text/event-stream') ?? false));
 
       if (!wantsStream) {
-        const result = await generateWeeklyCoaching(db, input, abortController.signal);
+        const result = await generateWeeklyCoaching(db, input, abortController.signal, ownerId);
         res.json(result);
         return;
       }
@@ -389,7 +403,7 @@ export function aiRouter(db: AppDb): Router {
       res.flushHeaders?.();
 
       try {
-        for await (const chunk of streamWeeklyCoaching(db, input, abortController.signal)) {
+        for await (const chunk of streamWeeklyCoaching(db, input, abortController.signal, ownerId)) {
           if (abortController.signal.aborted) break;
           res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
         }

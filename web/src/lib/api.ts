@@ -18,6 +18,7 @@ import type {
   AiWeeklyCoachResponse,
   AnalyticsData,
   AuthStatus,
+  AuthUser,
   CourseDetail,
   CourseSummary,
   CourseTopic,
@@ -84,7 +85,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
 
-  if (response.status === 401 && path !== '/auth/login') {
+  if (response.status === 401 && path !== '/auth/login' && path !== '/auth/register') {
     window.dispatchEvent(new CustomEvent('lr:unauthorized'));
   }
 
@@ -141,7 +142,9 @@ export interface SessionFilters {
 
 export const api = {
   authStatus: () => get<AuthStatus>('/auth/status'),
-  login: (password: string) => post<AuthStatus>('/auth/login', { password }),
+  login: (body: { email?: string; password: string }) => post<AuthStatus>('/auth/login', body),
+  register: (body: { email: string; password: string; name?: string }) =>
+    post<AuthStatus>('/auth/register', body),
   logout: () => post<void>('/auth/logout'),
 
   dashboard: () => get<DashboardData>('/dashboard'),
@@ -447,6 +450,8 @@ export type {
   AiSuggestedTask,
   AiTestRequest,
   AiTestResponse,
+  AuthStatus,
+  AuthUser,
   CourseSummary,
   CourseDetail,
   Task,

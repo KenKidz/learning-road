@@ -8,6 +8,7 @@ import type {
   CourseCategory,
 } from '../../shared/types';
 import { addDays, dateInTimezone, startOfWeek, todayInTimezone } from '../lib/dates';
+import { type OwnerId } from '../lib/owner';
 import { getSettingsRow, serializeSettings } from './settings';
 import { loadCourses, toCourseSummaries } from './courses';
 import { loadSessionDtos, loadTaskDtos } from './tasks';
@@ -46,15 +47,19 @@ function computeLongestStreak(sortedUniqueDates: string[]): number {
   return longest;
 }
 
-export async function buildAnalytics(db: AppDb, requestedDays = 180): Promise<AnalyticsData> {
+export async function buildAnalytics(
+  db: AppDb,
+  requestedDays = 180,
+  ownerId: OwnerId = null,
+): Promise<AnalyticsData> {
   const days = Math.min(Math.max(Math.round(requestedDays), 30), 365);
-  const settings = serializeSettings(await getSettingsRow(db));
+  const settings = serializeSettings(await getSettingsRow(db, ownerId));
   const today = todayInTimezone(settings.timezone);
 
   const [courseBundles, sessionDtos, taskDtos] = await Promise.all([
-    loadCourses(db),
-    loadSessionDtos(db),
-    loadTaskDtos(db),
+    loadCourses(db, undefined, ownerId),
+    loadSessionDtos(db, [], ownerId),
+    loadTaskDtos(db, [], ownerId),
   ]);
   const courseSummaries = toCourseSummaries(courseBundles);
   const courseById = new Map(courseSummaries.map((c) => [c.id, c]));

@@ -64,31 +64,46 @@ export const noteRelatedTypeEnum = pgEnum('note_related_type', [
   'interview_topic',
 ]);
 
-export const userSettings = pgTable('user_settings', {
+export const users = pgTable('users', {
   id: serial('id').primaryKey(),
-  timezone: text('timezone').notNull().default('Asia/Ho_Chi_Minh'),
-  roadmapStartDate: date('roadmap_start_date'),
-  dailyGoalMinutes: integer('daily_goal_minutes').notNull().default(60),
-  weeklyGoalMinutes: integer('weekly_goal_minutes').notNull().default(420),
-  preferredStudyDays: jsonb('preferred_study_days')
-    .$type<number[]>()
-    .notNull()
-    .default(sql`'[1,2,3,4,5,6]'::jsonb`),
-  studyWindow: text('study_window').notNull().default('19:00-21:00'),
-  experienceYears: integer('experience_years'),
-  level: text('level'),
-  targetRole: text('target_role'),
-  backendLevel: text('backend_level'),
-  typescriptLevel: text('typescript_level'),
-  sqlLevel: text('sql_level'),
-  gitLevel: text('git_level'),
+  email: text('email').notNull().unique(),
+  name: text('name').notNull().default(''),
+  passwordHash: text('password_hash').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const userSettings = pgTable(
+  'user_settings',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    timezone: text('timezone').notNull().default('Asia/Ho_Chi_Minh'),
+    roadmapStartDate: date('roadmap_start_date'),
+    dailyGoalMinutes: integer('daily_goal_minutes').notNull().default(60),
+    weeklyGoalMinutes: integer('weekly_goal_minutes').notNull().default(420),
+    preferredStudyDays: jsonb('preferred_study_days')
+      .$type<number[]>()
+      .notNull()
+      .default(sql`'[1,2,3,4,5,6]'::jsonb`),
+    studyWindow: text('study_window').notNull().default('19:00-21:00'),
+    experienceYears: integer('experience_years'),
+    level: text('level'),
+    targetRole: text('target_role'),
+    backendLevel: text('backend_level'),
+    typescriptLevel: text('typescript_level'),
+    sqlLevel: text('sql_level'),
+    gitLevel: text('git_level'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_user_settings_user').on(table.userId)],
+);
 
 export const courses = pgTable(
   'courses',
   {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     category: courseCategoryEnum('category').notNull(),
     priority: priorityEnum('priority').notNull().default('medium'),
@@ -110,7 +125,10 @@ export const courses = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_courses_category_sort').on(table.category, table.sortOrder)],
+  (table) => [
+    index('idx_courses_category_sort').on(table.category, table.sortOrder),
+    index('idx_courses_user').on(table.userId),
+  ],
 );
 
 export const courseTopics = pgTable(
@@ -129,19 +147,24 @@ export const courseTopics = pgTable(
   (table) => [index('idx_course_topics_course').on(table.courseId, table.sortOrder)],
 );
 
-export const projects = pgTable('projects', {
-  id: serial('id').primaryKey(),
-  name: text('name').notNull(),
-  description: text('description').notNull().default(''),
-  status: projectStatusEnum('status').notNull().default('planned'),
-  startedAt: timestamp('started_at', { withTimezone: true }),
-  targetDate: date('target_date'),
-  completedAt: timestamp('completed_at', { withTimezone: true }),
-  isSeeded: boolean('is_seeded').notNull().default(false),
-  sortOrder: integer('sort_order').notNull().default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const projects = pgTable(
+  'projects',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    status: projectStatusEnum('status').notNull().default('planned'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    targetDate: date('target_date'),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    isSeeded: boolean('is_seeded').notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_projects_user').on(table.userId)],
+);
 
 export const projectFeatures = pgTable(
   'project_features',
@@ -171,6 +194,7 @@ export const tasks = pgTable(
   'tasks',
   {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     type: taskTypeEnum('type').notNull().default('study'),
@@ -193,6 +217,7 @@ export const tasks = pgTable(
   (table) => [
     index('idx_tasks_planned_date').on(table.plannedDate),
     index('idx_tasks_status').on(table.status),
+    index('idx_tasks_user').on(table.userId),
   ],
 );
 
@@ -200,6 +225,7 @@ export const studySessions = pgTable(
   'study_sessions',
   {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     courseId: integer('course_id').references(() => courses.id, { onDelete: 'set null' }),
     taskId: integer('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
@@ -208,21 +234,29 @@ export const studySessions = pgTable(
     notes: text('notes').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_study_sessions_started').on(table.startedAt)],
+  (table) => [
+    index('idx_study_sessions_started').on(table.startedAt),
+    index('idx_study_sessions_user').on(table.userId),
+  ],
 );
 
-export const interviewTopics = pgTable('interview_topics', {
-  id: serial('id').primaryKey(),
-  name: text('name').notNull(),
-  category: text('category').notNull(),
-  status: interviewStatusEnum('status').notNull().default('not_reviewed'),
-  lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true }),
-  notes: text('notes').notNull().default(''),
-  sortOrder: integer('sort_order').notNull().default(0),
-  isSeeded: boolean('is_seeded').notNull().default(false),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const interviewTopics = pgTable(
+  'interview_topics',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    category: text('category').notNull(),
+    status: interviewStatusEnum('status').notNull().default('not_reviewed'),
+    lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true }),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isSeeded: boolean('is_seeded').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_interview_topics_user').on(table.userId)],
+);
 
 export const interviewQuestions = pgTable(
   'interview_questions',
@@ -243,21 +277,27 @@ export const interviewQuestions = pgTable(
   (table) => [index('idx_interview_questions_topic').on(table.topicId)],
 );
 
-export const interviewChecklist = pgTable('interview_checklist', {
-  id: serial('id').primaryKey(),
-  title: text('title').notNull(),
-  category: text('category').notNull().default('General'),
-  isCompleted: boolean('is_completed').notNull().default(false),
-  notes: text('notes').notNull().default(''),
-  sortOrder: integer('sort_order').notNull().default(0),
-  isSeeded: boolean('is_seeded').notNull().default(false),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const interviewChecklist = pgTable(
+  'interview_checklist',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('General'),
+    isCompleted: boolean('is_completed').notNull().default(false),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isSeeded: boolean('is_seeded').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_interview_checklist_user').on(table.userId)],
+);
 
 export const jobApplications = pgTable(
   'job_applications',
   {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     company: text('company').notNull(),
     position: text('position').notNull(),
     jobUrl: text('job_url'),
@@ -270,13 +310,17 @@ export const jobApplications = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_job_applications_follow_up').on(table.followUpAt)],
+  (table) => [
+    index('idx_job_applications_follow_up').on(table.followUpAt),
+    index('idx_job_applications_user').on(table.userId),
+  ],
 );
 
 export const learningNotes = pgTable(
   'learning_notes',
   {
     id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     contentMarkdown: text('content_markdown').notNull().default(''),
     relatedType: noteRelatedTypeEnum('related_type').notNull().default('general'),
@@ -284,7 +328,10 @@ export const learningNotes = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_learning_notes_related').on(table.relatedType, table.relatedId)],
+  (table) => [
+    index('idx_learning_notes_related').on(table.relatedType, table.relatedId),
+    index('idx_learning_notes_user').on(table.userId),
+  ],
 );
 
 export const appMeta = pgTable('app_meta', {
@@ -292,6 +339,8 @@ export const appMeta = pgTable('app_meta', {
   value: text('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export type UserRow = typeof users.$inferSelect;
 
 export type CourseRow = typeof courses.$inferSelect;
 export type CourseTopicRow = typeof courseTopics.$inferSelect;

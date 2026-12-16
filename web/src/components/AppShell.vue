@@ -6,10 +6,11 @@ import Icon from './Icon.vue';
 import LocaleSwitcher from './LocaleSwitcher.vue';
 import FocusTimerWidget from './FocusTimerWidget.vue';
 import CommandPalette from './CommandPalette.vue';
+import type { AuthUser } from '@shared/types';
 import { useTheme } from '../composables/useTheme';
 
-const props = defineProps<{ authRequired: boolean }>();
-const emit = defineEmits<{ logout: [] }>();
+const props = defineProps<{ authRequired: boolean; user: AuthUser | null }>();
+const emit = defineEmits<{ logout: []; openAuth: [] }>();
 
 const route = useRoute();
 const { t } = useI18n();
@@ -166,9 +167,26 @@ onBeforeUnmount(() => {
           </button>
           <LocaleSwitcher compact />
         </div>
-        <button v-if="props.authRequired" type="button" class="btn btn-ghost btn-sm btn-block" @click="emit('logout')">
+        <div v-if="props.user" class="sidebar-user" :title="props.user.email">
+          {{ props.user.name || props.user.email }}
+        </div>
+        <button
+          v-if="props.authRequired || props.user"
+          type="button"
+          class="btn btn-ghost btn-sm btn-block"
+          @click="emit('logout')"
+        >
           <Icon name="logout" :size="15" />
           {{ $t('app.logout') }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="btn btn-ghost btn-sm btn-block"
+          @click="emit('openAuth')"
+        >
+          <Icon name="lock" :size="15" />
+          {{ $t('app.registerOrLogin') }}
         </button>
         <p class="sidebar-note">
           {{ $t('app.localDataNote') }}

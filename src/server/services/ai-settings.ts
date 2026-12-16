@@ -4,6 +4,7 @@ import type { AppDb } from '../db/client';
 import { appMeta } from '../db/schema';
 import { env } from '../env';
 import { iso } from '../lib/dates';
+import type { OwnerId } from '../lib/owner';
 import type {
   AiApiKeySource,
   AiCustomHeader,
@@ -13,6 +14,10 @@ import type {
 } from '../../shared/types';
 
 export const AI_SETTINGS_META_KEY = 'ai_settings';
+
+export function aiSettingsMetaKey(ownerId: OwnerId = null): string {
+  return ownerId === null ? AI_SETTINGS_META_KEY : `${AI_SETTINGS_META_KEY}:user:${ownerId}`;
+}
 
 export const RESERVED_AI_HEADER_NAMES = new Set([
   'authorization',
@@ -130,11 +135,12 @@ export function resolveEnvAiConfig(): ResolvedAiConfig {
 
 async function readStoredAiSettings(
   db: AppDb,
+  ownerId: OwnerId = null,
 ): Promise<{ stored: StoredAiSettings; updatedAt: string | null } | null> {
   const rows = await db
     .select()
     .from(appMeta)
-    .where(eq(appMeta.key, AI_SETTINGS_META_KEY))
+    .where(eq(appMeta.key, aiSettingsMetaKey(ownerId)))
     .limit(1);
   const row = rows[0];
   if (!row) return null;
@@ -163,8 +169,11 @@ function resolveStoredHeaders(stored: StoredAiSettings): AiCustomHeader[] {
   return envCustomHeaders();
 }
 
-export async function resolveAiConfig(db: AppDb): Promise<ResolvedAiConfig> {
-  const record = await readStoredAiSettings(db);
+export async function resolveAiConfig(
+  db: AppDb,
+  ownerId: OwnerId = null,
+): Promise<ResolvedAiConfig> {
+  const record = await readStoredAiSettings(db, ownerId);
   if (!record) return resolveEnvAiConfig();
 
   const { stored, updatedAt } = record;
@@ -256,16 +265,17 @@ function toAiSettingsDto(config: ResolvedAiConfig): AiSettings {
   };
 }
 
-export async function getAiSettings(db: AppDb): Promise<AiSettings> {
-  const config = await resolveAiConfig(db);
+export async function getAiSettings(db: AppDb, ownerId: OwnerId = null): Promise<AiSettings> {
+  const config = await resolveAiConfig(db, ownerId);
   return toAiSettingsDto(config);
 }
 
 export async function updateAiSettings(
   db: AppDb,
   input: AiSettingsUpdateRequest,
+  ownerId: OwnerId = null,
 ): Promise<AiSettings> {
-  const existingRecord = await readStoredAiSettings(db);
+  const existingRecord = await readStoredAiSettings(db, ownerId);
   const next: StoredAiSettings = { ...(existingRecord?.stored ?? {}) };
 
   if (input.apiKey === null) {
@@ -309,10 +319,11 @@ export async function updateAiSettings(
   const now = new Date();
   const serialized = JSON.stringify(next);
 
+  const metaKey = aiSettingsMetaKey(ownerId);
   await db
     .insert(appMeta)
     .values({
-      key: AI_SETTINGS_META_KEY,
+      key: metaKey,
       value: serialized,
       updatedAt: now,
     })
@@ -324,10 +335,10 @@ export async function updateAiSettings(
       },
     });
 
-  return getAiSettings(db);
+  return getAiSettings(db, ownerId);
 }
 
-export async function resetAiSettings(db: AppDb): Promise<AiSettings> {
-  await db.delete(appMeta).where(eq(appMeta.key, AI_SETTINGS_META_KEY));
-  return getAiSettings(db);
+export async function resetAiSettings(db: AppDb, ownerId: OwnerId = null): Promise<AiSettings> {
+  await db.delete(appMeta).where(eq(appMeta.key, aiSettingsMetaKey(ownerId)));
+  return getAiSettings(db, ownerId);
 }

@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { eq, type SQL } from 'drizzle-orm';
+import { and, eq, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import { courses, studySessions, tasks } from '../db/schema';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { dateInTimezone } from '../lib/dates';
 import { getSettingsRow } from '../services/settings';
@@ -15,13 +16,22 @@ async function assertRefs(
   db: AppDb,
   courseId: number | null | undefined,
   taskId: number | null | undefined,
+  ownerId: OwnerId,
 ): Promise<void> {
   if (courseId != null) {
-    const rows = await db.select({ id: courses.id }).from(courses).where(eq(courses.id, courseId)).limit(1);
+    const rows = await db
+      .select({ id: courses.id })
+      .from(courses)
+      .where(and(eq(courses.id, courseId), ownerMatch(courses.userId, ownerId)))
+      .limit(1);
     if (rows.length === 0) throw AppError.notFound('Không tìm thấy khóa học được liên kết.');
   }
   if (taskId != null) {
-    const rows = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, taskId)).limit(1);
+    const rows = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), ownerMatch(tasks.userId, ownerId)))
+      .limit(1);
     if (rows.length === 0) throw AppError.notFound('Không tìm thấy task được liên kết.');
   }
 }
@@ -53,7 +63,8 @@ export function sessionsRouter(db: AppDb): Router {
   router.get(
     '/',
     asyncHandler(async (req, res) => {
-      const settings = await getSettingsRow(db);
+      const ownerId = getOwnerId(res);
+      const settings = await getSettingsRow(db, ownerId);
       const from = queryDate(req.query.from, 'from');
       const to = queryDate(req.query.to, 'to');
       const courseId = optionalQueryInt(req.query.courseId);
@@ -63,7 +74,7 @@ export function sessionsRouter(db: AppDb): Router {
       if (courseId) conditions.push(eq(studySessions.courseId, courseId));
       if (taskId) conditions.push(eq(studySessions.taskId, taskId));
 
-      let items = await loadSessionDtos(db, conditions);
+      let items = await loadSessionDtos(db, conditions, ownerId);
       if (from) {
         items = items.filter(
           (session) => dateInTimezone(new Date(session.startedAt), settings.timezone) >= from,
@@ -84,8 +95,9 @@ export function sessionsRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(sessionCreateSchema, req.body);
-      await assertRefs(db, input.courseId, input.taskId);
+      await assertRefs(db, input.courseId, input.taskId, ownerId);
       const startedAt = new Date(input.startedAt);
       const endedAt = toDate(input.endedAt) ?? null;
       const durationMinutes = resolveDuration(startedAt, endedAt, input.durationMinutes);
@@ -93,6 +105,7 @@ export function sessionsRouter(db: AppDb): Router {
       const [row] = await db
         .insert(studySessions)
         .values({
+          userId: ownerId,
           courseId: input.courseId ?? null,
           taskId: input.taskId ?? null,
           startedAt,
@@ -102,7 +115,7 @@ export function sessionsRouter(db: AppDb): Router {
         })
         .returning();
       if (!row) throw new Error('Failed to insert study session');
-      const items = await loadSessionDtos(db, [eq(studySessions.id, row.id)]);
+      const items = await loadSessionDtos(db, [eq(studySessions.id, row.id)], ownerId);
       res.status(201).json(items[0]);
     }),
   );
@@ -110,12 +123,17 @@ export function sessionsRouter(db: AppDb): Router {
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const rows = await db.select().from(studySessions).where(eq(studySessions.id, id)).limit(1);
+      const rows = await db
+        .select()
+        .from(studySessions)
+        .where(and(eq(studySessions.id, id), ownerMatch(studySessions.userId, ownerId)))
+        .limit(1);
       const existing = rows[0];
       if (!existing) throw AppError.notFound('Không tìm thấy study session.');
       const input = parseInput(sessionUpdateSchema, req.body);
-      await assertRefs(db, input.courseId, input.taskId);
+      await assertRefs(db, input.courseId, input.taskId, ownerId);
 
       const startedAt = input.startedAt ? new Date(input.startedAt) : existing.startedAt;
       const endedAt =
@@ -135,9 +153,13 @@ export function sessionsRouter(db: AppDb): Router {
       if (input.taskId !== undefined) updates.taskId = input.taskId;
       if (input.notes !== undefined) updates.notes = input.notes;
 
-      const [row] = await db.update(studySessions).set(updates).where(eq(studySessions.id, id)).returning();
+      const [row] = await db
+        .update(studySessions)
+        .set(updates)
+        .where(and(eq(studySessions.id, id), ownerMatch(studySessions.userId, ownerId)))
+        .returning();
       if (!row) throw new Error('Failed to update study session');
-      const items = await loadSessionDtos(db, [eq(studySessions.id, id)]);
+      const items = await loadSessionDtos(db, [eq(studySessions.id, id)], ownerId);
       res.json(items[0]);
     }),
   );
@@ -145,10 +167,11 @@ export function sessionsRouter(db: AppDb): Router {
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
       const [deleted] = await db
         .delete(studySessions)
-        .where(eq(studySessions.id, id))
+        .where(and(eq(studySessions.id, id), ownerMatch(studySessions.userId, ownerId)))
         .returning({ id: studySessions.id });
       if (!deleted) throw AppError.notFound('Không tìm thấy study session.');
       res.status(204).end();

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AppDb } from '../db/client';
 import { courseTopics, courses, type CourseRow } from '../db/schema';
 import {
@@ -10,6 +10,7 @@ import {
 } from '../../shared/types';
 import { asyncHandler } from '../lib/async-handler';
 import { AppError } from '../lib/errors';
+import { getOwnerId, ownerMatch, type OwnerId } from '../lib/owner';
 import { parseInput } from '../lib/validate';
 import { assertCourseExists, getCourseDetail, getCourseSummaries } from '../services/courses';
 import { courseCreateSchema, courseUpdateSchema, topicCreateSchema, topicUpdateSchema } from './schemas';
@@ -24,17 +25,28 @@ async function countTopics(db: AppDb, courseId: number): Promise<number> {
   return Number(row?.value ?? 0);
 }
 
+async function assertTopicOwned(db: AppDb, topicId: number, ownerId: OwnerId): Promise<void> {
+  const rows = await db
+    .select({ id: courseTopics.id })
+    .from(courseTopics)
+    .innerJoin(courses, eq(courseTopics.courseId, courses.id))
+    .where(and(eq(courseTopics.id, topicId), ownerMatch(courses.userId, ownerId)))
+    .limit(1);
+  if (rows.length === 0) throw AppError.notFound('Không tìm thấy mục checklist.');
+}
+
 export function coursesRouter(db: AppDb): Router {
   const router = Router();
 
   router.get(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const category = optionalQueryString(req.query.category);
       const status = optionalQueryString(req.query.status);
       const q = optionalQueryString(req.query.q)?.toLowerCase();
 
-      let list = await getCourseSummaries(db);
+      let list = await getCourseSummaries(db, ownerId);
       if (category && (COURSE_CATEGORIES as readonly string[]).includes(category)) {
         list = list.filter((course) => course.category === (category as CourseCategory));
       }
@@ -55,7 +67,7 @@ export function coursesRouter(db: AppDb): Router {
   router.get(
     '/:id',
     asyncHandler(async (req, res) => {
-      const course = await getCourseDetail(db, idParam(req.params.id));
+      const course = await getCourseDetail(db, idParam(req.params.id), getOwnerId(res));
       res.json(course);
     }),
   );
@@ -63,6 +75,7 @@ export function coursesRouter(db: AppDb): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const input = parseInput(courseCreateSchema, req.body);
       const { topics, ...courseInput } = input;
 
@@ -89,6 +102,7 @@ export function coursesRouter(db: AppDb): Router {
         const [row] = await tx
           .insert(courses)
           .values({
+            userId: ownerId,
             title: courseInput.title,
             category: courseInput.category,
             priority: courseInput.priority,
@@ -123,15 +137,16 @@ export function coursesRouter(db: AppDb): Router {
         return row;
       });
 
-      res.status(201).json(await getCourseDetail(db, created.id));
+      res.status(201).json(await getCourseDetail(db, created.id, ownerId));
     }),
   );
 
   router.patch(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      const existing = await assertCourseExists(db, id);
+      const existing = await assertCourseExists(db, id, ownerId);
       const input = parseInput(courseUpdateSchema, req.body);
 
       if (input.progressManual != null && (await countTopics(db, id)) > 0) {
@@ -182,17 +197,18 @@ export function coursesRouter(db: AppDb): Router {
         );
       }
 
-      await db.update(courses).set(updates).where(eq(courses.id, id));
-      res.json(await getCourseDetail(db, id));
+      await db.update(courses).set(updates).where(and(eq(courses.id, id), ownerMatch(courses.userId, ownerId)));
+      res.json(await getCourseDetail(db, id, ownerId));
     }),
   );
 
   router.delete(
     '/:id',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const id = idParam(req.params.id);
-      await assertCourseExists(db, id);
-      await db.delete(courses).where(eq(courses.id, id));
+      await assertCourseExists(db, id, ownerId);
+      await db.delete(courses).where(and(eq(courses.id, id), ownerMatch(courses.userId, ownerId)));
       res.status(204).end();
     }),
   );
@@ -200,8 +216,9 @@ export function coursesRouter(db: AppDb): Router {
   router.post(
     '/:id/topics',
     asyncHandler(async (req, res) => {
+      const ownerId = getOwnerId(res);
       const courseId = idParam(req.params.id);
-      const course: CourseRow = await assertCourseExists(db, courseId);
+      const course: CourseRow = await assertCourseExists(db, courseId, ownerId);
       const input = parseInput(topicCreateSchema, req.body);
       const [row] = await db
         .insert(courseTopics)
@@ -235,6 +252,7 @@ export function topicsRouter(db: AppDb): Router {
     '/:id',
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
+      await assertTopicOwned(db, id, getOwnerId(res));
       const input = parseInput(topicUpdateSchema, req.body);
       const updates: Partial<typeof courseTopics.$inferInsert> = {};
       if (input.title !== undefined) updates.title = input.title;
@@ -259,6 +277,7 @@ export function topicsRouter(db: AppDb): Router {
     '/:id',
     asyncHandler(async (req, res) => {
       const id = idParam(req.params.id);
+      await assertTopicOwned(db, id, getOwnerId(res));
       await db.delete(courseTopics).where(eq(courseTopics.id, id));
       res.status(204).end();
     }),
