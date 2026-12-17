@@ -1297,6 +1297,270 @@ I prefer measuring performance before and after optimization instead of making a
   * Implemented a **\`READY\` / \`ACK\` handshake** once the iframe mounted to avoid dropping initial messages.
   * Synchronized **token refresh** across both apps and attached a \`requestId\` whenever a request/response correlation was needed.`,
       },
+      {
+        questionVi: 'Khi tương tác giữa 2 app Trading Terminal và Client Portal thì handshake như thế nào, quản lý session như thế nào, authen như thế nào?',
+        answerVi: `Trong dự án CFD WebTrade, Client Portal (**Nuxt 3**) đóng vai trò ứng dụng vỏ (Host/Parent) nhúng Trading Terminal (**React**) qua \`<iframe>\`, và hai bên giao tiếp hai chiều qua cơ chế \`postMessage\` bridge chuẩn hóa:
+
+1. **Quy trình Handshake (Bắt tay khởi tạo):**
+   * **Bước 1 — Child báo sẵn sàng:** Khi React Terminal tải xong bundle và mount lên DOM, nó gửi sự kiện \`TERMINAL_READY\` kèm một mã \`nonce\` ngẫu nhiên lên \`window.parent.postMessage\`.
+   * **Bước 2 — Parent xác thực nguồn & gửi ngữ cảnh:** Nuxt Portal lắng nghe sự kiện, kiểm tra nghiêm ngặt \`event.origin\` có khớp với danh sách domain được cấp phép (allowlist) hay không. Nếu hợp lệ, Portal gửi xuống sự kiện \`INIT_CONTEXT\` (chỉ định chính xác \`targetOrigin\` là domain của Terminal, tuyệt đối không dùng \`'*'\`) mang theo Access Token ngắn hạn, tài khoản giao dịch đang chọn (\`activeAccountId\`), ngôn ngữ (\`locale\`), giao diện (\`theme\`) và mã \`nonce\` đối chiếu.
+   * **Bước 3 — Xác nhận & Mở kênh đồng bộ:** React Terminal lưu cấu hình vào bộ nhớ (Zustand), khởi tạo kết nối Socket.IO và gửi lại \`INIT_ACK\`. Sau bước này, mọi thao tác như đổi tài khoản, đổi theme hay điều hướng sâu (\`DEEP_NAVIGATE\`) đều đồng bộ tức thì qua các message có \`requestId\` mà không cần reload trang.
+
+2. **Cơ chế Authentication (Xác thực):**
+   * **Chống XSS bằng cách không lưu token nhạy cảm ở \`localStorage\`:** Refresh Token dài hạn được lưu trong \`HttpOnly\`, \`Secure\`, \`SameSite=Strict\` Cookie gắn với domain xác thực của Portal.
+   * **Access Token chỉ nằm trên RAM:** Portal giữ Access Token (JWT thời hạn ngắn, khoảng 5–15 phút) và truyền sang Terminal qua \`postMessage\`; phía React Terminal chỉ lưu token này in-memory (trong state), không ghi xuống browser storage. Terminal dùng token này để gắn vào header \`Authorization: Bearer\` khi gọi REST API và payload \`auth\` khi bắt tay Socket.IO.
+
+3. **Quản lý Session & Vòng đời phiên đăng nhập:**
+   * **Portal là Single Source of Truth (SSOT):** Toàn bộ việc gia hạn phiên do Portal kiểm soát tập trung.
+   * **Silent Token Refresh không gián đoạn giao dịch:** Khi Access Token sắp hết hạn (hoặc khi Terminal nhận lỗi \`401\` và bắn sự kiện \`TOKEN_EXPIRED\` lên Portal), Portal dùng \`HttpOnly\` Cookie gọi API lấy Access Token mới rồi phát sự kiện \`AUTH_TOKEN_UPDATED\` xuống Terminal. Terminal âm thầm cập nhật token mới cho Axios/TanStack Query và xác thực lại Socket.IO trong nền nên biểu đồ và thao tác đặt lệnh của user không bị gián đoạn.
+   * **Đồng bộ đăng xuất / hết phiên:** Khi người dùng đăng xuất hoặc hết thời gian chờ (idle timeout), Portal phát sự kiện \`SESSION_TERMINATED\` -> Terminal lập tức xóa sạch token trong RAM, ngắt kết nối Socket.IO và Portal điều hướng về trang đăng nhập.`,
+        questionEn: 'When the Trading Terminal and Client Portal interact, how do the handshake, session management, and authentication work?',
+        answerEn: `In the CFD WebTrade project, the Client Portal (**Nuxt 3**) acts as the host/parent application embedding the Trading Terminal (**React**) via an \`<iframe>\`, communicating bidirectionally over a standardized \`postMessage\` bridge:
+
+1. **Initialization Handshake:**
+   * **Step 1 — Child signals readiness:** Once the React Terminal finishes loading its bundle and mounts to the DOM, it posts \`TERMINAL_READY\` with a random \`nonce\` to \`window.parent.postMessage\`.
+   * **Step 2 — Parent verifies origin & sends context:** The Nuxt Portal listens for the event and strictly checks \`event.origin\` against an origin allowlist. If valid, it sends \`INIT_CONTEXT\` (specifying the exact Terminal \`targetOrigin\`, never \`'*'\`) containing a short-lived Access Token, the selected trading account (\`activeAccountId\`), \`locale\`, \`theme\`, and the matching \`nonce\`.
+   * **Step 3 — Acknowledge & open sync channel:** The React Terminal stores the configuration in memory (Zustand), initializes its Socket.IO connection, and replies with \`INIT_ACK\`. Afterward, account switches, theme changes, and \`DEEP_NAVIGATE\` actions sync immediately via messages carrying a \`requestId\` without full page reloads.
+
+2. **Authentication Mechanism:**
+   * **XSS protection by keeping sensitive tokens out of \`localStorage\`:** The long-lived Refresh Token is stored in an \`HttpOnly\`, \`Secure\`, \`SameSite=Strict\` cookie scoped to the Portal's auth domain.
+   * **Access Token stays in RAM only:** The Portal holds a short-lived JWT Access Token (5–15 minutes) and passes it to the Terminal via \`postMessage\`; the React Terminal keeps it strictly in-memory (in state) without writing to browser storage, attaching it to \`Authorization: Bearer\` headers for REST APIs and the \`auth\` payload for the Socket.IO handshake.
+
+3. **Session Management & Lifecycle:**
+   * **Portal as Single Source of Truth (SSOT):** All session renewals are centrally controlled by the Portal.
+   * **Silent Token Refresh without disrupting trading:** When the Access Token is about to expire (or when the Terminal receives a \`401\` and emits \`TOKEN_EXPIRED\` to the Portal), the Portal uses its \`HttpOnly\` cookie to fetch a fresh Access Token and broadcasts \`AUTH_TOKEN_UPDATED\` down to the Terminal. The Terminal silently updates Axios/TanStack Query and re-authenticates Socket.IO in the background so charts and order execution stay uninterrupted.
+   * **Synchronized logout / session expiry:** When the user logs out or hits an idle timeout, the Portal emits \`SESSION_TERMINATED\` -> the Terminal immediately wipes the in-memory token, disconnects Socket.IO, and the Portal redirects to the login page.`,
+      },
+      {
+        questionVi: 'Năm nguyên lý SOLID áp dụng vào Frontend hiện đại (React, Vue, TypeScript) như thế nào?',
+        answerVi: `Khi đưa SOLID từ thế giới hướng đối tượng (OOP) sang Frontend hiện đại (React, Vue, TypeScript), cách áp dụng thực tế nhất là tư duy theo **Component**, **Custom Hook / Composable** và **Service**:
+
+* **S — Single Responsibility Principle (Đơn trách nhiệm):** Mỗi component, hook hay hàm chỉ nên có một lý do duy nhất để thay đổi.
+  * *Thực tế Frontend:* Tách biệt 3 phần: **UI Component** (chỉ nhận props và render giao diện), **Hook/Composable** (quản lý state, side-effect và luồng tương tác), và **API/Domain Service** (gọi mạng, tính toán nghiệp vụ). Tránh viết một component 600 dòng vừa gọi \`axios\`, vừa validate số dư, vừa xử lý format tiền tệ trong JSX/template.
+* **O — Open/Closed Principle (Đóng với sửa đổi, mở với mở rộng):** Có thể thêm tính năng mới mà không phải đập sửa code lõi đang chạy ổn định.
+  * *Thực tế Frontend:* Dùng \`children\` / slots, component composition, hoặc **Strategy Pattern / Config Map** thay cho chuỗi \`if/else\` dài. Ví dụ: khi thêm phương thức thanh toán mới (VietQR, MoMo, Thẻ nội địa), tạo thêm một handler/component riêng và đăng ký vào bảng cấu hình thay vì sửa trực tiếp vào lõi màn hình Checkout.
+* **L — Liskov Substitution Principle (Thay thế Liskov):** Component hoặc lớp con implement cùng một hợp đồng (interface) phải thay thế được bản gốc mà không làm hỏng hành vi mong đợi.
+  * *Thực tế Frontend:* Khi bọc \`<input>\` gốc thành \`<CurrencyInput/>\` hay \`<Button/>\` theo Design System nội bộ, component mới vẫn phải hỗ trợ đầy đủ các thuộc tính và sự kiện cơ bản (\`disabled\`, \`onBlur\`, \`ref\`, \`aria-*\`) để có thể thay thế thẻ gốc ở bất kỳ form nào mà không gây lỗi bất ngờ.
+* **I — Interface Segregation Principle (Phân tách Interface):** Không ép một component hoặc hàm phải phụ thuộc vào một object khổng lồ chứa hàng chục trường dữ liệu mà nó không dùng tới.
+  * *Thực tế Frontend:* Thay vì truyền cả object \`UserAccount\` (gồm 25 trường thông tin cá nhân, lịch sử KYC, cấu hình bảo mật) xuống \`<NavbarUserBadge/>\`, chỉ định nghĩa interface hẹp gồm \`{ displayName: string; avatarUrl?: string }\`. Cách này giúp component tái sử dụng được ở nhiều nơi, tránh re-render thừa và viết Unit Test cực nhanh.
+* **D — Dependency Inversion Principle (Đảo ngược phụ thuộc):** Code nghiệp vụ cấp cao không được phụ thuộc trực tiếp vào chi tiết kỹ thuật cấp thấp (như \`axios\`, \`localStorage\`, hay một UI/SDK cụ thể), mà cả hai cùng phụ thuộc vào lớp trung gian (abstraction/interface).
+  * *Thực tế Frontend:* Luồng nghiệp vụ chuyển tiền gọi qua interface \`PaymentGateway\` hoặc wrapper \`httpClient\` tự định nghĩa thay vì gọi thẳng thư viện bên thứ ba. Nhờ vậy, khi đổi từ \`axios\` sang \`fetch\` hoặc thay đổi SDK của đối tác ngân hàng, toàn bộ logic nghiệp vụ phía trên gần như không phải sửa.`,
+        questionEn: 'How do you apply the five SOLID principles to modern Frontend development (React, Vue, TypeScript)?',
+        answerEn: `When translating SOLID from OOP to modern Frontend (React, Vue, TypeScript), the most practical approach is thinking in terms of **Components**, **Custom Hooks / Composables**, and **Services**:
+
+* **S — Single Responsibility Principle:** Every component, hook, or function should have one reason to change.
+  * *Frontend Practice:* Separate **UI Components** (receive props and render), **Hooks/Composables** (manage state, side effects, and interaction flows), and **API/Domain Services** (network calls and business calculations). Avoid 600-line components that call \`axios\`, validate balances, and format currency inline.
+* **O — Open/Closed Principle:** Add new capabilities without modifying stable core code.
+  * *Frontend Practice:* Use \`children\` / slots, component composition, or a **Strategy Pattern / Config Map** instead of long \`if/else\` chains. For example, adding a new payment method (VietQR, MoMo, Domestic Card) registers a dedicated handler/component in a config map rather than editing the core Checkout screen.
+* **L — Liskov Substitution Principle:** Wrapper components or subtypes implementing a shared contract must be substitutable without breaking expected behavior.
+  * *Frontend Practice:* Wrapping a native \`<input>\` into \`<CurrencyInput/>\` or \`<Button/>\` in a Design System must preserve standard attributes and events (\`disabled\`, \`onBlur\`, \`ref\`, \`aria-*\`) so it drops into any form safely.
+* **I — Interface Segregation Principle:** Never force a component or function to depend on a bloated object containing dozens of unused fields.
+  * *Frontend Practice:* Instead of passing the entire 25-field \`UserAccount\` object (personal info, KYC history, security settings) into \`<NavbarUserBadge/>\`, define a narrow interface \`{ displayName: string; avatarUrl?: string }\` to improve reuse, prevent unnecessary re-renders, and simplify unit testing.
+* **D — Dependency Inversion Principle:** High-level business logic must depend on abstractions/interfaces rather than low-level implementation details (\`axios\`, \`localStorage\`, or a specific partner SDK).
+  * *Frontend Practice:* Have the transfer flow call a \`PaymentGateway\` interface or custom \`httpClient\` wrapper instead of directly importing a third-party library, so switching from \`axios\` to \`fetch\` or swapping a bank SDK leaves upper business logic intact.`,
+      },
+      {
+        questionVi: 'Clean Architecture trong Frontend hoạt động theo nguyên tắc nào và gồm những tầng nào?',
+        answerVi: `Nguyên tắc bất di bất dịch của Clean Architecture là **Dependency Rule (Quy tắc phụ thuộc)**: mã nguồn chỉ được phép phụ thuộc **từ vòng ngoài hướng vào vòng trong**. Tầng nghiệp vụ cốt lõi ở trung tâm hoàn toàn "mù" về việc bên ngoài đang dùng React, Vue, Framework nội bộ hay REST API.
+
+Áp dụng vào Frontend thực tế, hệ thống được chia thành **4 tầng từ trong ra ngoài**:
+
+1. **Domain Layer (Tầng nghiệp vụ lõi — Trung tâm):**
+   * Chứa các **Entities / Models** chuẩn của ứng dụng (ví dụ: \`Wallet\`, \`Transaction\`, \`Order\`), các **Pure Functions** (tính phí giao dịch, kiểm tra hạn mức, làm tròn số học tiền tệ), và các **Repository Interfaces**.
+   * *Đặc điểm:* 100% TypeScript/JavaScript thuần, không import bất kỳ thư viện nào (không React, không Vue, không Axios).
+2. **Application Layer (Tầng Use Cases):**
+   * Điều phối các kịch bản sử dụng cụ thể của người dùng (ví dụ: \`ExecuteTransferUseCase\`, \`VerifyKycUseCase\`).
+   * Nhận dữ liệu đầu vào, gọi các quy tắc kiểm tra ở Domain, gọi Repository Interface để tương tác dữ liệu và trả về kết quả đã xử lý.
+3. **Infrastructure / Data Layer (Tầng hạ tầng & kết nối ngoài):**
+   * Triển khai cụ thể các Repository Interface: gọi REST API, lắng nghe Socket.IO/WebSocket, đọc/ghi Cookie hoặc IndexedDB.
+   * **Cực kỳ quan trọng — DTO & Mapper:** Backend trả về dữ liệu dạng DTO (ví dụ \`user_bal_amt\` dạng string), tầng này sẽ map sang Domain Model sạch sẽ (\`balance: number\`) trước khi đưa vào trong. Nếu Backend đổi tên trường API, bạn chỉ cần sửa đúng 1 file Mapper thay vì đi tìm sửa khắp 20 component UI.
+4. **Presentation Layer (Tầng giao diện — Vòng ngoài cùng):**
+   * Chứa UI Components (React/Vue), Styling (Tailwind), Routing, Client State (Zustand/Pinia) và Server State (TanStack Query).
+   * Đóng vai trò nhận sự kiện từ người dùng, kích hoạt Use Case / Hook và hiển thị kết quả lên màn hình.`,
+        questionEn: 'What is the core rule of Clean Architecture in Frontend, and what are its four layers?',
+        answerEn: `The non-negotiable rule of Clean Architecture is the **Dependency Rule**: source code dependencies must only point **inward**, from outer layers toward inner layers. The core business layer in the center is completely agnostic of React, Vue, an internal framework, or REST APIs.
+
+Applied to real-world Frontend, the system is split into **4 layers from inside out**:
+
+1. **Domain Layer (Core Business Logic — Center):**
+   * Holds canonical **Entities / Models** (e.g., \`Wallet\`, \`Transaction\`, \`Order\`), **Pure Functions** (fee calculation, limit checks, monetary rounding), and **Repository Interfaces**.
+   * *Key trait:* 100% pure TypeScript/JavaScript with zero framework or library imports (no React, Vue, or Axios).
+2. **Application Layer (Use Cases):**
+   * Orchestrates concrete user workflows (e.g., \`ExecuteTransferUseCase\`, \`VerifyKycUseCase\`).
+   * Accepts inputs, runs Domain rules, invokes Repository Interfaces, and returns processed results.
+3. **Infrastructure / Data Layer:**
+   * Implements Repository Interfaces: REST API calls, Socket.IO/WebSocket listeners, Cookies, or IndexedDB.
+   * **Crucial role — DTOs & Mappers:** Backend responses arrive as DTOs (e.g., \`user_bal_amt\` as a string) and are mapped into clean Domain Models (\`balance: number\`) before entering inner layers. If the Backend renames an API field, you update a single Mapper file instead of hunting across 20 UI components.
+4. **Presentation Layer (Outermost UI Layer):**
+   * Contains UI Components (React/Vue), styling (Tailwind), routing, Client State (Zustand/Pinia), and Server State (TanStack Query).
+   * Captures user interactions, triggers Use Cases / Hooks, and renders results.`,
+      },
+      {
+        questionVi: 'Cách tổ chức cấu trúc thư mục dự án Frontend thực tế kết hợp Feature-Based và Clean Architecture như thế nào?',
+        answerVi: `Một sai lầm phổ biến khi bê nguyên Clean Architecture từ Backend (Java/.NET) sang Frontend là chia thư mục gốc theo kiểu \`src/domain\`, \`src/application\`, \`src/infrastructure\`, \`src/presentation\`. Khi dự án lớn lên, mỗi lần sửa một tính năng nhỏ bạn phải mở cùng lúc 4 nhánh thư mục cách xa nhau.
+
+Cách tổ chức chuẩn và thực dụng nhất hiện nay là **Feature-Based kết hợp Clean Architecture**: gom code theo từng tính năng nghiệp vụ (\`features/\`), bên trong mỗi feature mới chia thành các tầng của Clean Architecture, còn những gì dùng chung toàn hệ thống thì đặt ở \`shared/\`:
+
+\`\`\`text
+src/
+├── app/                          # Khởi tạo ứng dụng: Router, Providers, Global Store, ErrorBoundary
+│
+├── shared/                       # Tài nguyên dùng chung xuyên suốt các features
+│   ├── api/                      # HTTP Client (Axios/Fetch wrapper, interceptors, refresh token)
+│   ├── realtime/                 # Socket.IO / WebSocket manager
+│   ├── ui/                       # Design System components thuần (Button, Modal, CurrencyInput)
+│   ├── utils/                    # Pure helpers dùng chung (date, decimal math, validation)
+│   └── types/                    # Global types (Pagination, ApiResponse)
+│
+├── features/                     # Chia theo từng miền nghiệp vụ (Bounded Context)
+│   ├── wallet-transfer/          # Ví dụ: Tính năng chuyển tiền ví điện tử
+│   │   ├── domain/               # [Tầng 1] Thuần TS: Entity, Business Rules, Repo Interface
+│   │   │   ├── transfer.entity.ts
+│   │   │   ├── transfer.rules.ts # Pure functions: tính phí, validate hạn mức
+│   │   │   └── transfer.repo.ts  # Interface: ITransferRepository
+│   │   │
+│   │   ├── application/          # [Tầng 2] Use Cases điều phối luồng nghiệp vụ
+│   │   │   └── submit-transfer.usecase.ts
+│   │   │
+│   │   ├── infrastructure/       # [Tầng 3] Gọi API thực tế & chuyển đổi DTO -> Domain
+│   │   │   ├── transfer.dto.ts
+│   │   │   ├── transfer.mapper.ts
+│   │   │   └── transfer.api.ts   # Implements ITransferRepository
+│   │   │
+│   │   └── presentation/         # [Tầng 4] UI Components, Hooks/Composables, Feature Store
+│   │       ├── hooks/
+│   │       │   └── useWalletTransfer.ts
+│   │       ├── components/
+│   │       │   ├── TransferForm.tsx
+│   │       │   └── FeeBreakdownCard.tsx
+│   │       └── index.ts          # Public API của feature (chỉ export thứ bên ngoài được phép gọi)
+│   │
+│   └── transaction-history/      # Feature khác hoàn toàn độc lập
+│       └── ...
+\`\`\`
+
+Luồng code minh họa ngắn gọn (Feature \`wallet-transfer\`):
+
+\`\`\`typescript
+// 1. domain/transfer.rules.ts (100% Pure TS - dễ viết Unit Test nhất)
+export function calculateTransferFee(amount: number, isVip: boolean): number {
+  if (isVip || amount < 500_000) return 0;
+  return Math.min(amount * 0.005, 50_000);
+}
+
+// 2. domain/transfer.repo.ts (Dependency Inversion: định nghĩa hợp đồng)
+export interface ITransferRepository {
+  submitTransfer(payload: { toWalletId: string; amount: number; idempotencyKey: string }): Promise<{ txId: string }>;
+}
+
+// 3. infrastructure/transfer.api.ts (Chi tiết gọi mạng & mapping DTO)
+export class TransferApiRepository implements ITransferRepository {
+  async submitTransfer(payload: { toWalletId: string; amount: number; idempotencyKey: string }) {
+    const res = await httpClient.post('/v1/transfers', {
+      recipient_wallet_id: payload.toWalletId,
+      transfer_amount: payload.amount,
+    }, {
+      headers: { 'Idempotency-Key': payload.idempotencyKey },
+    });
+    return { txId: res.data.transaction_id }; // Map DTO -> Domain
+  }
+}
+
+// 4. presentation/hooks/useWalletTransfer.ts (Cầu nối UI với nghiệp vụ)
+export function useWalletTransfer(repo: ITransferRepository) {
+  // Gọi TanStack Query mutation kết hợp calculateTransferFee và repo.submitTransfer
+}
+\`\`\``,
+        questionEn: 'How do you organize a real-world Frontend folder structure combining Feature-Based design and Clean Architecture?',
+        answerEn: `A common mistake when copying Clean Architecture directly from Backend (Java/.NET) to Frontend is placing \`src/domain\`, \`src/application\`, \`src/infrastructure\`, and \`src/presentation\` at the root. As the app grows, editing a single feature forces you to jump across four distant folder trees.
+
+The most practical modern structure is **Feature-Based + Clean Architecture**: group code by business capability under \`features/\`, split each feature into Clean Architecture layers internally, and place cross-cutting utilities in \`shared/\`:
+
+\`\`\`text
+src/
+├── app/                          # App bootstrap: Router, Providers, Global Store, ErrorBoundary
+│
+├── shared/                       # Cross-feature shared resources
+│   ├── api/                      # HTTP Client (Axios/Fetch wrapper, interceptors, refresh token)
+│   ├── realtime/                 # Socket.IO / WebSocket manager
+│   ├── ui/                       # Pure Design System components (Button, Modal, CurrencyInput)
+│   ├── utils/                    # Shared pure helpers (date, decimal math, validation)
+│   └── types/                    # Global types (Pagination, ApiResponse)
+│
+├── features/                     # Grouped by business domain (Bounded Context)
+│   ├── wallet-transfer/          # Example: E-wallet transfer feature
+│   │   ├── domain/               # [Layer 1] Pure TS: Entities, Business Rules, Repo Interface
+│   │   │   ├── transfer.entity.ts
+│   │   │   ├── transfer.rules.ts # Pure functions: fee calculation, limit validation
+│   │   │   └── transfer.repo.ts  # Interface: ITransferRepository
+│   │   │
+│   │   ├── application/          # [Layer 2] Use Cases orchestrating business flows
+│   │   │   └── submit-transfer.usecase.ts
+│   │   │
+│   │   ├── infrastructure/       # [Layer 3] API calls & DTO -> Domain mapping
+│   │   │   ├── transfer.dto.ts
+│   │   │   ├── transfer.mapper.ts
+│   │   │   └── transfer.api.ts   # Implements ITransferRepository
+│   │   │
+│   │   └── presentation/         # [Layer 4] UI Components, Hooks/Composables, Feature Store
+│   │       ├── hooks/
+│   │       │   └── useWalletTransfer.ts
+│   │       ├── components/
+│   │       │   ├── TransferForm.tsx
+│   │       │   └── FeeBreakdownCard.tsx
+│   │       └── index.ts          # Feature public API (explicitly controls exports)
+│   │
+│   └── transaction-history/      # Another completely independent feature
+│       └── ...
+\`\`\`
+
+Minimal end-to-end flow (\`wallet-transfer\` feature):
+
+\`\`\`typescript
+// 1. domain/transfer.rules.ts (100% Pure TS - fastest to unit test)
+export function calculateTransferFee(amount: number, isVip: boolean): number {
+  if (isVip || amount < 500_000) return 0;
+  return Math.min(amount * 0.005, 50_000);
+}
+
+// 2. domain/transfer.repo.ts (Dependency Inversion: contract definition)
+export interface ITransferRepository {
+  submitTransfer(payload: { toWalletId: string; amount: number; idempotencyKey: string }): Promise<{ txId: string }>;
+}
+
+// 3. infrastructure/transfer.api.ts (Network details & DTO mapping)
+export class TransferApiRepository implements ITransferRepository {
+  async submitTransfer(payload: { toWalletId: string; amount: number; idempotencyKey: string }) {
+    const res = await httpClient.post('/v1/transfers', {
+      recipient_wallet_id: payload.toWalletId,
+      transfer_amount: payload.amount,
+    }, {
+      headers: { 'Idempotency-Key': payload.idempotencyKey },
+    });
+    return { txId: res.data.transaction_id }; // Map DTO -> Domain
+  }
+}
+
+// 4. presentation/hooks/useWalletTransfer.ts (Bridge between UI and business logic)
+export function useWalletTransfer(repo: ITransferRepository) {
+  // Wire TanStack Query mutation with calculateTransferFee and repo.submitTransfer
+}
+\`\`\``,
+      },
+      {
+        questionVi: 'Có phải màn hình Frontend nào cũng cần dựng đủ 4 tầng Clean Architecture không? Làm sao tránh bẫy Over-engineering?',
+        answerVi: `Nếu Tech Lead hỏi *"Có phải màn hình nào cũng dựng đủ 4 tầng Clean Architecture không?"*, câu trả lời thể hiện sự trưởng thành về kỹ thuật là **không**:
+
+* **Áp dụng đầy đủ 4 tầng cho Core Features:** Các luồng nhiều logic nghiệp vụ, nhạy cảm về dữ liệu hoặc hay thay đổi quy tắc như thanh toán, ví điện tử, tính lãi vay, tính phí, KYC, đặt lệnh. Việc tách riêng \`domain/\` và \`infrastructure/\` giúp viết Unit Test cho logic tiền tệ bằng Vitest/Jest trong vài mili-giây mà không cần mount UI hay mock trình duyệt.
+* **Rút gọn cho Simple CRUD / Static Screens:** Với các màn hình chỉ lấy danh sách tin tức, banner khuyến mãi hay trang cài đặt đơn giản, chỉ cần dùng thẳng TanStack Query / Pinia + UI Component để giữ tốc độ phát triển nhanh, tránh đẻ ra quá nhiều file boilerplate thừa thãi.
+* **Lợi thế khi làm việc với Framework nội bộ hoặc nhiều khách hàng (Multi-client):** Khi lõi nghiệp vụ (\`domain\` + \`application\`) đã tách bạch khỏi tầng \`presentation\` và \`infrastructure\`, việc chuyển đổi giao diện sang một Framework nội bộ hoặc tùy biến cấu trúc API cho từng ngân hàng đối tác khác nhau chỉ tác động đến lớp vỏ bên ngoài mà không làm xáo trộn logic cốt lõi.`,
+        questionEn: 'Should every Frontend screen implement all four Clean Architecture layers? How do you avoid over-engineering?',
+        answerEn: `If a Tech Lead asks *"Should every screen have all four Clean Architecture layers?"*, the technically mature answer is **no**:
+
+* **Use all 4 layers for Core Features:** Apply the full structure to business-heavy, data-sensitive, or frequently changing flows such as payments, e-wallets, loan interest calculation, fee rules, KYC, and order execution. Separating \`domain/\` and \`infrastructure/\` lets you unit-test monetary logic with Vitest/Jest in milliseconds without mounting UI or mocking a browser.
+* **Keep Simple CRUD / Static Screens lean:** For news feeds, promotional banners, or basic settings pages, use TanStack Query / Pinia + UI Components directly to keep delivery fast and avoid unnecessary boilerplate.
+* **Advantage for internal frameworks and multi-client products:** Once business logic (\`domain\` + \`application\`) is decoupled from \`presentation\` and \`infrastructure\`, migrating the UI to an internal company framework or adapting API contracts for different partner banks only touches the outer shell without disrupting core logic.`,
+      },
     ],
   },
   {
@@ -1537,6 +1801,170 @@ SQLAlchemy is a Python library that provides SQL expression tools and ORM capabi
 
 It helps organize database models, queries, and database interactions.`,
       },
+      {
+        questionVi: 'Cách kết nối Python với PostgreSQL như thế nào?',
+        answerVi: `Trong Python hiện đại (đặc biệt khi đi cùng FastAPI), em ưu tiên kết nối bất đồng bộ (**Async**) thông qua **SQLAlchemy 2.0** kết hợp với driver **\`asyncpg\`** (hoặc \`psycopg\` v3) và quản lý vòng đời kết nối bằng **Connection Pool** để tránh tốn chi phí mở/đóng kết nối TCP liên tục cho mỗi request.
+
+**Các cấu hình cốt lõi cần nắm:**
+* **Connection String:** \`postgresql+asyncpg://user:password@host:5432/dbname\` (đọc từ biến môi trường qua \`pydantic-settings\`, không hardcode).
+* **Connection Pooling:** Cấu hình \`pool_size\` (số kết nối giữ sẵn), \`max_overflow\` (số kết nối mở thêm khi cao tải) và bật \`pool_pre_ping=True\` để tự động kiểm tra và loại bỏ các kết nối đã bị DB ngắt do timeout.
+* **Dependency Injection:** Dùng \`yield\` trong FastAPI để đảm bảo mỗi request nhận một \`AsyncSession\` riêng và luôn được đóng/rollback an toàn kể cả khi xảy ra lỗi.
+
+\`\`\`python
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from typing import AsyncGenerator
+
+DATABASE_URL = "postgresql+asyncpg://app_user:secret@localhost:5432/fintech_db"
+
+# 1. Khởi tạo Engine với Connection Pool
+engine = create_async_engine(
+    DATABASE_URL,
+    pool_size=10,
+    max_overflow=20,
+    pool_pre_ping=True,
+)
+
+# 2. Tạo Session Factory
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+# 3. Dependency cung cấp Session cho từng API Request
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+\`\`\``,
+        questionEn: 'How do you connect Python (FastAPI) to PostgreSQL?',
+        answerEn: `In modern Python (especially with FastAPI), I prefer **asynchronous** connections using **SQLAlchemy 2.0** paired with the **\`asyncpg\`** driver (or \`psycopg\` v3), managing connection lifecycles through a **Connection Pool** to avoid opening and closing TCP connections on every request.
+
+**Core configuration points:**
+* **Connection String:** \`postgresql+asyncpg://user:password@host:5432/dbname\` (loaded from environment variables via \`pydantic-settings\`, never hardcoded).
+* **Connection Pooling:** Configure \`pool_size\` (baseline persistent connections), \`max_overflow\` (extra connections allowed under burst load), and \`pool_pre_ping=True\` to automatically detect and discard stale/timed-out DB connections.
+* **Dependency Injection:** Use a \`yield\` dependency in FastAPI so each request gets an isolated \`AsyncSession\` that is always rolled back and closed safely on errors.
+
+\`\`\`python
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from typing import AsyncGenerator
+
+DATABASE_URL = "postgresql+asyncpg://app_user:secret@localhost:5432/fintech_db"
+
+# 1. Initialize Engine with Connection Pool
+engine = create_async_engine(
+    DATABASE_URL,
+    pool_size=10,
+    max_overflow=20,
+    pool_pre_ping=True,
+)
+
+# 2. Create Session Factory
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+# 3. FastAPI Dependency providing per-request AsyncSession
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+\`\`\``,
+      },
+      {
+        questionVi: 'Cách lấy data và tương tác với database như thế nào trong Python?',
+        answerVi: `Tùy vào độ phức tạp của bài toán mà em chọn cách tương tác phù hợp trong Python:
+
+* **Dùng SQLAlchemy 2.0 ORM cho các nghiệp vụ chuẩn:** Truy vấn thông qua các model ánh xạ bảng (\`select(...)\`), giúp code type-safe, dễ đọc và dễ tái sử dụng điều kiện lọc.
+* **Dùng Parameterized Raw SQL (\`text()\`) cho báo cáo phức tạp:** Khi cần viết các câu truy vấn thống kê nhiều tầng CTE hoặc tối ưu sâu, em dùng raw SQL nhưng bắt buộc truyền biến qua bind parameters (\`:user_id\`) để chống lỗi SQL Injection.
+* **Quản lý Migration bằng Alembic:** Mọi thay đổi cấu trúc bảng đều được quản lý phiên bản qua Alembic thay vì sửa tay trên database.
+
+**3 kỹ thuật tối ưu & an toàn dữ liệu luôn áp dụng khi query:**
+* **Chống lỗi N+1 Query:** Dùng \`selectinload()\` hoặc \`joinedload()\` để tải kèm dữ liệu bảng quan hệ trong 1–2 câu query thay vì query lặp lại trong vòng lặp.
+* **Transaction nguyên tử (ACID):** Gom các thao tác ghi liên quan vào chung khối \`async with session.begin():\` để đảm bảo hoặc thành công hết hoặc rollback toàn bộ.
+* **Phân trang chuẩn:** Dùng \`limit\`/\`offset\` cho danh sách quản trị nhỏ, và chuyển sang **Cursor-based pagination** (theo \`created_at\` hoặc \`id\`) khi truy vấn bảng lịch sử giao dịch/thông báo lớn.
+
+\`\`\`python
+from sqlalchemy import select, update
+from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+
+# Lấy danh sách thông báo của user (tránh N+1 và có phân trang)
+async def get_user_notifications(
+    db: AsyncSession, user_id: int, limit: int = 20, offset: int = 0
+):
+    stmt = (
+        select(Notification)
+        .options(selectinload(Notification.account))  # Tránh N+1 query
+        .where(Notification.user_id == user_id)
+        .order_by(Notification.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    result = await db.execute(stmt)
+    return result.scalars().all()
+
+# Cập nhật trạng thái trong Transaction an toàn
+async def mark_as_read(db: AsyncSession, notification_id: int, user_id: int):
+    async with db.begin():
+        stmt = (
+            update(Notification)
+            .where(Notification.id == notification_id, Notification.user_id == user_id)
+            .values(is_read=True)
+        )
+        await db.execute(stmt)
+\`\`\``,
+        questionEn: 'How do you fetch data and interact with a database in Python?',
+        answerEn: `Depending on query complexity, I choose the appropriate database interaction pattern in Python:
+
+* **SQLAlchemy 2.0 ORM for standard business logic:** Query via mapped models (\`select(...)\`) for type safety, readability, and composable filters.
+* **Parameterized Raw SQL (\`text()\`) for complex reporting:** For multi-level CTEs or deep query tuning, I use raw SQL while strictly passing values through bind parameters (\`:user_id\`) to prevent SQL Injection.
+* **Schema versioning with Alembic:** All schema changes are tracked through Alembic migrations rather than manual database edits.
+
+**3 optimization & data-safety practices applied on every query:**
+* **Prevent N+1 Queries:** Use \`selectinload()\` or \`joinedload()\` to eager-load related records in 1–2 queries instead of querying inside a loop.
+* **Atomic ACID Transactions:** Group related writes inside \`async with session.begin():\` so operations either all succeed or all roll back together.
+* **Proper Pagination:** Use \`limit\`/\`offset\` for small admin tables, and switch to **Cursor-based pagination** (keyed on \`created_at\` or \`id\`) for large transaction or notification history tables.
+
+\`\`\`python
+from sqlalchemy import select, update
+from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+
+# Fetch user notifications (avoids N+1 with pagination)
+async def get_user_notifications(
+    db: AsyncSession, user_id: int, limit: int = 20, offset: int = 0
+):
+    stmt = (
+        select(Notification)
+        .options(selectinload(Notification.account))  # Prevent N+1 query
+        .where(Notification.user_id == user_id)
+        .order_by(Notification.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    result = await db.execute(stmt)
+    return result.scalars().all()
+
+# Update state inside an atomic transaction
+async def mark_as_read(db: AsyncSession, notification_id: int, user_id: int):
+    async with db.begin():
+        stmt = (
+            update(Notification)
+            .where(Notification.id == notification_id, Notification.user_id == user_id)
+            .values(is_read=True)
+        )
+        await db.execute(stmt)
+\`\`\``,
+      },
     ],
   },
   {
@@ -1633,6 +2061,22 @@ It helps organize database models, queries, and database interactions.`,
   1. Refactor for clarity, shallow nesting, early returns, and adherence to project conventions.
   2. Split overgrown logic into cohesive helpers and strip out unnecessary AI-invented abstractions.
   3. Audit the tests to confirm they verify real behavior (not hollow mocks) before re-running the full quality gate and merging.`,
+      },
+      {
+        questionVi: 'Làm thế nào để làm chủ được AI khi sinh code mà mình vẫn nắm được hệ thống?',
+        answerVi: `Em tiếp cận AI theo hướng **Spec-Driven Engineering** (lấy đặc tả và thiết kế làm gốc) thay vì giao phó cho AI tự đoán kiến trúc. Để vừa tận dụng tốc độ của AI vừa làm chủ hoàn toàn hệ thống, em luôn giữ **4 nguyên tắc**:
+
+1. **Con người chốt kiến trúc & Spec trước khi sinh code:** Trước khi dùng AI, em tự xác định luồng dữ liệu, ranh giới module, hợp đồng API/Database và ghi lại thành các file ngữ cảnh chuẩn cho dự án (như \`AGENTS.md\` hay các tài liệu quyết định kiến trúc **ADR**) để AI code đúng chuẩn của team thay vì tự sáng tạo bừa bãi.
+2. **Chia nhỏ bài toán theo từng lát cắt (Scoped Tasks):** Em không bao giờ yêu cầu AI viết cả một tính năng lớn trong một lần, mà chia nhỏ thành từng bước độc lập (\`schema -> service logic -> API/UI state -> xử lý lỗi\`) để kiểm soát từng phần thay đổi.
+3. **Kiểm soát ngữ cảnh & Review 100% Diff:** Em nạp đúng các file liên quan vào ngữ cảnh (hoặc dùng công cụ phân tích cấu trúc code như **AST/CodeGraph**) để hạn chế AI bị ảo giác, và tuyệt đối không merge bất kỳ dòng code nào mà bản thân chưa đọc hiểu luồng chạy cũng như các trường hợp biên của nó.
+4. **Khóa đầu ra bằng Quality Gates tự động:** Em coi code AI sinh ra như code của một thực tập sinh viết rất nhanh — bắt buộc phải đi qua hệ thống kiểm tra tự động gồm **TypeScript strict mode**, **Linter**, **Unit Test (Vitest/Pytest)** và **E2E Test (Playwright)** trước khi đưa vào nhánh chính.`,
+        questionEn: 'How do you stay in control of AI-generated code while keeping full ownership of the system?',
+        answerEn: `I approach AI coding through **Spec-Driven Engineering** (anchoring on specifications and design) rather than letting AI guess the architecture. To combine AI speed with full system ownership, I follow **4 principles**:
+
+1. **Humans lock architecture & specs before generating code:** Before prompting AI, I define the data flow, module boundaries, and API/Database contracts and document them in project context files (such as \`AGENTS.md\` and **ADRs**) so AI follows team standards instead of inventing ad-hoc patterns.
+2. **Break problems into Scoped Tasks:** I never ask AI to build an entire large feature in one shot; I split work into independent vertical slices (\`schema -> service logic -> API/UI state -> error handling\`) to review and control every change.
+3. **Control context & review 100% of diffs:** I feed only relevant files into context (or use structural analysis tools like **AST/CodeGraph**) to curb hallucinations, and I never merge a single line of code whose execution flow and edge cases I have not read and understood.
+4. **Gate outputs with automated Quality Gates:** I treat AI-generated code like a very fast intern's code — it must pass **TypeScript strict mode**, **Linters**, **Unit Tests (Vitest/Pytest)**, and **E2E Tests (Playwright)** before entering the main branch.`,
       },
     ],
   },
@@ -1784,6 +2228,22 @@ It helps organize database models, queries, and database interactions.`,
 * **Duplicate Events (At-least-once delivery):** Kafka can redeliver events during rebalances or crashes before offset commit. The consumer must be **idempotent**: store \`event_id\` with a PostgreSQL \`UNIQUE\` constraint (\`INSERT ... ON CONFLICT DO NOTHING\`) so duplicate deliveries are safely ignored without sending duplicate alerts.
 * **Multi-Instance Socket.IO (Why Redis Pub/Sub?):** When Socket.IO scales horizontally, User A may hold a WebSocket on Instance 1 while the event is processed on Instance 2. **Redis Pub/Sub** (Socket.IO Redis adapter) acts as the backplane broadcasting to User A's room across all instances.
 * **Socket.IO Auth:** Verify the session/token during the **handshake** and join only the server-resolved \`user:{userId}\` room — never trust a client-supplied \`userId\`.`,
+      },
+      {
+        questionVi: 'Tại sao trong dự án Trading phần notification không dùng SSE mà lại dùng Socket.IO?',
+        answerVi: `Nếu xét riêng bài toán đẩy thông báo một chiều đơn thuần, **SSE (Server-Sent Events)** rất nhẹ vì chạy trực tiếp trên HTTP chuẩn. Tuy nhiên, trong hệ thống **CFD WebTrade**, team em chọn **Socket.IO** vì **4 lý do kiến trúc thực tế**:
+
+1. **Tận dụng hạ tầng Real-time sẵn có:** Hệ thống đã có sẵn cụm Socket.IO kết nối với **Redis Pub/Sub** để stream giá thị trường, trạng thái margin/equity và phản hồi khớp lệnh. Gộp luồng notification vào chung hạ tầng này giúp hệ thống không phải duy trì song song hai chuẩn kết nối (vừa WebSocket vừa SSE) trên API Gateway và client.
+2. **Giao tiếp hai chiều (Bidirectional) & Quản lý Room động:** SSE chỉ hỗ trợ chiều \`Server -> Client\`. Với Socket.IO, khi người dùng chuyển đổi tài khoản giao dịch ngay trên màn hình, client có thể chủ động gửi sự kiện đổi Room (\`account:{id}\`) và gửi ngược tín hiệu xác nhận đã nhận/đã đọc (**Acknowledgement**) ngay trên cùng một kết nối.
+3. **Xác thực Handshake & Vượt tường lửa ổn định:** API \`EventSource\` mặc định của trình duyệt cho SSE không hỗ trợ gắn custom header \`Authorization\` một cách tự nhiên, trong khi Socket.IO cho phép truyền token gọn gàng qua payload \`auth\` lúc bắt tay, có sẵn cơ chế **heartbeat** phát hiện rớt mạng và fallback sang **HTTP Long-Polling** nếu gặp proxy doanh nghiệp chặn WebSocket.
+4. **Tránh giới hạn kết nối đồng thời của trình duyệt:** Khi người dùng mở nhiều tab giao dịch cùng lúc trên các môi trường còn dùng **HTTP/1.1**, SSE dễ chạm giới hạn **6 kết nối đồng thời trên mỗi domain**, còn Socket.IO phân luồng theo Room/Namespace linh hoạt hơn.`,
+        questionEn: 'Why did the Trading project use Socket.IO instead of SSE for notifications?',
+        answerEn: `For a standalone one-way notification stream, **SSE (Server-Sent Events)** is lightweight because it runs directly over standard HTTP. However, in the **CFD WebTrade** system, our team chose **Socket.IO** for **4 practical architectural reasons**:
+
+1. **Reuse existing Real-time infrastructure:** The platform already ran a Socket.IO cluster backed by **Redis Pub/Sub** to stream market prices, margin/equity updates, and order execution feedback. Routing notifications over the same infrastructure avoided maintaining two parallel real-time protocols (WebSocket and SSE) across the API Gateway and clients.
+2. **Bidirectional communication & dynamic Room management:** SSE is strictly \`Server -> Client\`. With Socket.IO, when a user switches trading accounts in the UI, the client can actively emit a room-switch event (\`account:{id}\`) and send back delivery/read **Acknowledgements** over the same connection.
+3. **Handshake Auth & reliable firewall traversal:** The browser's native \`EventSource\` API for SSE does not natively support custom \`Authorization\` headers, whereas Socket.IO passes tokens cleanly in the handshake \`auth\` payload, includes built-in **heartbeats** to detect drops, and falls back to **HTTP Long-Polling** behind corporate proxies that block WebSockets.
+4. **Avoid browser concurrent-connection limits:** When users open multiple trading tabs simultaneously on **HTTP/1.1** environments, SSE can hit the browser limit of **6 concurrent connections per domain**, while Socket.IO multiplexes cleanly via Rooms and Namespaces.`,
       },
     ],
   },
@@ -2693,6 +3153,28 @@ I believe meeting a deadline is important, but we should not release a product w
   1. List the exact ambiguities and missing edge cases (e.g., validation rules, permissions, error/timeout handling).
   2. Propose **2–3 concrete options with trade-offs** (effort, UX, API/DB impact) so the PM/BA/client can decide quickly rather than answering open-ended questions.
   3. Document the confirmed decision clearly on the ticket/spec before starting implementation.`,
+      },
+      {
+        questionVi: 'Khi nhận 1 task thì em sẽ triển khai nó như thế nào, làm những gì và bước nào là quan trọng nhất?',
+        answerVi: `Khi nhận một task mới, em thường triển khai theo **quy trình 5 bước khép kín**:
+
+1. **Tiếp nhận & Làm rõ yêu cầu (Clarification):** Đọc kỹ mô tả nghiệp vụ, thiết kế UI/UX và tài liệu API; chủ động rà soát các trường hợp biên (mạng chập chờn, người dùng bấm đúp nút gửi lệnh, dữ liệu rỗng, phân quyền) và hỏi lại ngay BA/PO hoặc team Backend/Frontend nếu có điểm chưa rõ.
+2. **Phân tích tác động & Thiết kế kỹ thuật (Impact Analysis):** Kiểm tra codebase hiện tại xem thay đổi có ảnh hưởng tới các module dùng chung không, chốt cấu trúc dữ liệu (TypeScript interface / OpenAPI schema) và phương án xử lý state/cache trước khi bắt tay vào code.
+3. **Triển khai code (Implementation):** Chia task thành các commit nhỏ, code rõ ràng theo convention của dự án, chú trọng xử lý loading, error state và tối ưu trải nghiệm đa thiết bị.
+4. **Tự kiểm thử & Viết Test tự động (Self-Verification):** Tự test kỹ các luồng chính lẫn luồng lỗi trên môi trường local/staging; bổ sung Unit Test hoặc kịch bản Playwright E2E cho các luồng nghiệp vụ quan trọng.
+5. **Code Review, Bàn giao QA & Theo dõi:** Tạo Pull Request có mô tả rõ ràng cách kiểm thử, phối hợp với QA xử lý nhanh các vấn đề phát sinh và theo dõi log sau khi deploy.
+
+**Bước quan trọng nhất với em là Bước 1 — Làm rõ yêu cầu và các trường hợp biên trước khi code.** Đặc biệt trong mảng Fintech/Thanh toán, nếu hiểu lệch một quy tắc nghiệp vụ hoặc bỏ sót một kịch bản lỗi về trạng thái giao dịch ngay từ đầu, càng code nhanh thì chi phí sửa lại và rủi ro sai lệch dữ liệu cho khách hàng càng lớn.`,
+        questionEn: 'When you receive a new task, how do you execute it step by step, and which step is the most important?',
+        answerEn: `When taking on a new task, I follow a **5-step closed-loop workflow**:
+
+1. **Requirement Intake & Clarification:** Read the business spec, UI/UX designs, and API docs carefully; proactively check edge cases (flaky networks, double-clicks on submit buttons, empty states, permissions) and clarify any ambiguities with the BA/PO or Backend/Frontend teams immediately.
+2. **Impact Analysis & Technical Design:** Inspect the codebase to see if shared modules are affected, lock down data contracts (TypeScript interfaces / OpenAPI schemas), and decide state/caching strategies before writing code.
+3. **Implementation:** Break work into small commits, follow project conventions, and pay close attention to loading/error states and cross-device UX.
+4. **Self-Verification & Automated Tests:** Thoroughly test both happy paths and failure flows locally/on staging; add Unit Tests or Playwright E2E scenarios for critical business flows.
+5. **Code Review, QA Handoff & Monitoring:** Open a Pull Request with clear testing notes, collaborate with QA to resolve issues quickly, and monitor logs after deployment.
+
+**The most important step for me is Step 1 — Clarifying requirements and edge cases before coding.** Especially in Fintech/Payments, misunderstanding a business rule or missing a transaction-state failure scenario upfront makes rework far more expensive and risks data discrepancies for users.`,
       },
     ],
   },

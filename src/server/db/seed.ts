@@ -24,7 +24,7 @@ import {
   type SeedInterviewQuestionItem,
 } from './seed-data';
 
-export const SEED_VERSION = '9';
+export const SEED_VERSION = '10';
 const SEED_KEY = 'seed_version';
 
 export interface SeedResult {

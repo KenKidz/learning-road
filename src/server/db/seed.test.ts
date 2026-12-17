@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { closeTestDb, createTestDb } from './client';
-import { appMeta, interviewQuestions, interviewTopics } from './schema';
+import { appMeta, interviewQuestions, interviewTopics, users } from './schema';
 import { SEED_VERSION, seedDatabase, shouldUpgradeSeedQuestion } from './seed';
 
 afterEach(async () => {
@@ -33,7 +33,7 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     const k8sQs = questions.filter((q) => q.topicId === k8s!.id);
     const sysDesignQs = questions.filter((q) => q.topicId === sysDesign!.id);
 
-    expect(redisKafkaQs).toHaveLength(10);
+    expect(redisKafkaQs).toHaveLength(11);
     expect(workPulseQs).toHaveLength(17);
     expect(k8sQs).toHaveLength(4);
     expect(sysDesignQs).toHaveLength(4);
@@ -229,6 +229,8 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     expect(shouldUpgradeSeedQuestion(8, '8')).toBe(false);
     expect(shouldUpgradeSeedQuestion(8, '9')).toBe(true);
     expect(shouldUpgradeSeedQuestion(9, '9')).toBe(false);
+    expect(shouldUpgradeSeedQuestion(9, '10')).toBe(true);
+    expect(shouldUpgradeSeedQuestion(10, '10')).toBe(false);
     expect(shouldUpgradeSeedQuestion(6, undefined)).toBe(false);
   });
 
@@ -411,10 +413,10 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
       (q) => q.topicId === topicByName.get('AI Interview: Problem-Solving, Process & Teamwork')!.id,
     );
 
-    expect(feArchQs).toHaveLength(8);
-    expect(redisKafkaQs).toHaveLength(10);
+    expect(feArchQs).toHaveLength(13);
+    expect(redisKafkaQs).toHaveLength(11);
     expect(introQs).toHaveLength(13);
-    expect(problemQs).toHaveLength(14);
+    expect(problemQs).toHaveLength(15);
 
     expect(introQs.some((q) => q.questionVi.includes('Framework nội bộ'))).toBe(true);
     expect(problemQs.some((q) => q.questionVi.includes('bug gấp từ QA'))).toBe(true);
@@ -734,7 +736,7 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     expect(result.seeded).toBe(true);
 
     const [meta] = await db.select().from(appMeta).where(eq(appMeta.key, 'seed_version'));
-    expect(meta?.value).toBe('9');
+    expect(meta?.value).toBe(SEED_VERSION);
 
     const topics = await db.select().from(interviewTopics);
     const questions = await db.select().from(interviewQuestions);
@@ -831,6 +833,134 @@ describe('seedDatabase interview topics and v5->v6 upgrade', () => {
     ];
     for (const title of superseded) {
       expect(questions.filter((q) => q.questionVi === title || q.questionEn === title)).toHaveLength(0);
+    }
+
+    // Re-running seedDatabase is a no-op
+    const secondRun = await seedDatabase(db);
+    expect(secondRun.seeded).toBe(false);
+  });
+
+  it('upgrades v9 to v10 with 10 new bilingual questions in system workspace only and preserves existing progress and user isolation', async () => {
+    const db = await createTestDb();
+    await db.insert(appMeta).values({ key: 'seed_version', value: '9' });
+
+    const [aiTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'AI', category: 'AI', sortOrder: 120, isSeeded: true })
+      .returning();
+    const [redisKafkaTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'Redis & Kafka', category: 'Backend', sortOrder: 130, isSeeded: true })
+      .returning();
+    const [problemTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'AI Interview: Problem-Solving, Process & Teamwork',
+        category: 'AI Interview',
+        sortOrder: 180,
+        isSeeded: true,
+      })
+      .returning();
+    const [pythonTopic] = await db
+      .insert(interviewTopics)
+      .values({ name: 'Python & FastAPI', category: 'Backend', sortOrder: 90, isSeeded: true })
+      .returning();
+    const [feArchTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        name: 'Frontend Architecture & Security',
+        category: 'Frontend',
+        sortOrder: 140,
+        isSeeded: true,
+      })
+      .returning();
+
+    const reviewedAt = new Date('2026-12-16T08:00:00.000Z');
+    const [customSystemQ] = await db
+      .insert(interviewQuestions)
+      .values({
+        topicId: aiTopic!.id,
+        questionVi: 'Prompt Injection (Direct & Indirect) là gì? Nếu AI Agent của bạn có quyền gọi Tool/Function truy cập Database, bạn bảo vệ hệ thống như thế nào?',
+        questionEn: '',
+        answerVi: 'My custom user-edited Prompt Injection note.',
+        answerEn: '',
+        confidenceLevel: 4,
+        lastReviewedAt: reviewedAt,
+      })
+      .returning();
+
+    // Create a registered user with a private topic to verify seedDatabase only touches userId: null
+    const [registeredUser] = await db
+      .insert(users)
+      .values({
+        email: 'member@example.com',
+        name: 'Member',
+        passwordHash: 'salt:hash',
+      })
+      .returning();
+    const [privateUserTopic] = await db
+      .insert(interviewTopics)
+      .values({
+        userId: registeredUser!.id,
+        name: 'AI',
+        category: 'AI',
+        sortOrder: 10,
+        isSeeded: false,
+      })
+      .returning();
+
+    const result = await seedDatabase(db);
+    expect(result.seeded).toBe(true);
+
+    const [meta] = await db.select().from(appMeta).where(eq(appMeta.key, 'seed_version'));
+    expect(meta?.value).toBe('10');
+
+    const allQuestions = await db.select().from(interviewQuestions);
+
+    // Existing custom answer & progress in system workspace preserved
+    const customAfter = allQuestions.find((q) => q.id === customSystemQ!.id);
+    expect(customAfter?.answerVi).toBe('My custom user-edited Prompt Injection note.');
+    expect(customAfter?.confidenceLevel).toBe(4);
+    expect(customAfter?.lastReviewedAt?.toISOString()).toBe(reviewedAt.toISOString());
+
+    // Registered user's private topic remains untouched
+    const privateUserQs = allQuestions.filter((q) => q.topicId === privateUserTopic!.id);
+    expect(privateUserQs).toHaveLength(0);
+
+    // Verify exact total counts per target system topic
+    const aiQs = allQuestions.filter((q) => q.topicId === aiTopic!.id);
+    const redisKafkaQs = allQuestions.filter((q) => q.topicId === redisKafkaTopic!.id);
+    const problemQs = allQuestions.filter((q) => q.topicId === problemTopic!.id);
+    const pythonQs = allQuestions.filter((q) => q.topicId === pythonTopic!.id);
+    const feArchQs = allQuestions.filter((q) => q.topicId === feArchTopic!.id);
+
+    expect(aiQs).toHaveLength(8);
+    expect(redisKafkaQs).toHaveLength(11);
+    expect(problemQs).toHaveLength(15);
+    expect(pythonQs).toHaveLength(8);
+    expect(feArchQs).toHaveLength(13);
+
+    // Verify all 10 new questions are bilingual and contain expected markers
+    const newQuestionMarkers = [
+      { qs: aiQs, marker: 'Spec-Driven Engineering' },
+      { qs: redisKafkaQs, marker: 'EventSource' },
+      { qs: problemQs, marker: '5 bước khép kín' },
+      { qs: pythonQs, marker: 'create_async_engine' },
+      { qs: pythonQs, marker: 'selectinload' },
+      { qs: feArchQs, marker: 'TERMINAL_READY' },
+      { qs: feArchQs, marker: 'CurrencyInput' },
+      { qs: feArchQs, marker: 'Dependency Rule' },
+      { qs: feArchQs, marker: 'wallet-transfer' },
+      { qs: feArchQs, marker: 'Over-engineering' },
+    ];
+
+    for (const { qs, marker } of newQuestionMarkers) {
+      const match = qs.find((q) => q.questionVi.includes(marker) || q.answerVi.includes(marker));
+      expect(match).toBeDefined();
+      expect(match?.questionVi.trim().length).toBeGreaterThan(0);
+      expect(match?.answerVi.trim().length).toBeGreaterThan(0);
+      expect(match?.questionEn.trim().length).toBeGreaterThan(0);
+      expect(match?.answerEn.trim().length).toBeGreaterThan(0);
     }
 
     // Re-running seedDatabase is a no-op
